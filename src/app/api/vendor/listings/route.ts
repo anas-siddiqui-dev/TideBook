@@ -1,0 +1,92 @@
+import { NextResponse } from "next/server";
+import { requireRole } from "@/lib/services/auth.service";
+import { dispatchNotification } from "@/lib/services/notification.service";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { slugify } from "@/lib/utils";
+import { listingSchema } from "@/lib/validators/listing";
+
+export async function POST(request: Request) {
+  const auth = await requireRole(["vendor", "admin"]);
+  if ("error" in auth) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const vendor = auth.context.vendor;
+  if (!vendor) {
+    return NextResponse.json({ error: "Complete operator onboarding first" }, { status: 400 });
+  }
+  if (vendor.status === "suspended" || vendor.status === "rejected") {
+    return NextResponse.json(
+      { error: "Suspended or rejected operators cannot create listings" },
+      { status: 403 }
+    );
+  }
+
+  const body = await request.json().catch(() => null);
+  const parsed = listingSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid listing fields" },
+      { status: 400 }
+    );
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ error: "Supabase service role not configured" }, { status: 503 });
+  }
+
+  const { data: approvalSetting } = await admin
+    .from("platform_settings")
+    .select("value")
+    .eq("key", "require_listing_approval")
+    .maybeSingle();
+
+  const requireApproval = approvalSetting?.value !== false;
+  const approvalStatus = requireApproval ? "pending" : "approved";
+  const slug = `${slugify(parsed.data.title)}-${Date.now().toString(36).slice(-5)}`;
+
+  const { data: listing, error } = await admin
+    .from("listings")
+    .insert({
+      vendor_id: vendor.id,
+      destination_id: parsed.data.destination_id,
+      slug,
+      title: parsed.data.title,
+      category: parsed.data.category,
+      summary: parsed.data.summary,
+      description: parsed.data.description,
+      price_amount: parsed.data.price_amount,
+      price_unit: parsed.data.price_unit,
+      currency: parsed.data.currency,
+      capacity: parsed.data.capacity,
+      min_experience_level: parsed.data.min_experience_level,
+      amenities: parsed.data.amenities,
+      safety_equipment: parsed.data.safety_equipment,
+      cancellation_policy: parsed.data.cancellation_policy,
+      meeting_point: parsed.data.meeting_point,
+      is_available: parsed.data.is_available,
+      approval_status: approvalStatus,
+    })
+    .select("*")
+    .single();
+
+  if (error || !listing) {
+    return NextResponse.json({ error: error?.message || "Failed to create listing" }, { status: 400 });
+  }
+
+  if (approvalStatus === "pending") {
+    const { data: admins } = await admin.from("profiles").select("id").eq("role", "admin");
+    for (const adm of admins ?? []) {
+      await dispatchNotification({
+        recipientId: adm.id,
+        type: "admin_alert",
+        title: `Listing Pending Approval: ${listing.title}`,
+        body: `${vendor.business_name} submitted a new ${listing.category} listing.`,
+        actionUrl: "/admin/listings",
+      });
+    }
+  }
+
+  return NextResponse.json({ listing }, { status: 201 });
+}

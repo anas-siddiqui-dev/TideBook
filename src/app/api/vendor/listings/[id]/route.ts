@@ -1,0 +1,107 @@
+import { NextResponse } from "next/server";
+import { requireRole } from "@/lib/services/auth.service";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { listingSchema } from "@/lib/validators/listing";
+
+export async function PATCH(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireRole(["vendor", "admin"]);
+  if ("error" in auth) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const { id } = await context.params;
+  const body = await request.json().catch(() => null);
+  const parsed = listingSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message || "Invalid listing update" },
+      { status: 400 }
+    );
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ error: "Supabase service role not configured" }, { status: 503 });
+  }
+
+  const { data: existing } = await admin
+    .from("listings")
+    .select("*, vendor:vendors(owner_id)")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!existing) {
+    return NextResponse.json({ error: "Listing not found" }, { status: 404 });
+  }
+
+  const isAdmin = auth.context.profile.role === "admin";
+  if (!isAdmin && existing.vendor?.owner_id !== auth.context.userId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { data: listing, error } = await admin
+    .from("listings")
+    .update({
+      destination_id: parsed.data.destination_id,
+      title: parsed.data.title,
+      category: parsed.data.category,
+      summary: parsed.data.summary,
+      description: parsed.data.description,
+      price_amount: parsed.data.price_amount,
+      price_unit: parsed.data.price_unit,
+      currency: parsed.data.currency,
+      capacity: parsed.data.capacity,
+      min_experience_level: parsed.data.min_experience_level,
+      amenities: parsed.data.amenities,
+      safety_equipment: parsed.data.safety_equipment,
+      cancellation_policy: parsed.data.cancellation_policy,
+      meeting_point: parsed.data.meeting_point,
+      is_available: parsed.data.is_available,
+    })
+    .eq("id", id)
+    .select("*")
+    .single();
+
+  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  return NextResponse.json({ listing });
+}
+
+export async function DELETE(
+  _request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireRole(["vendor", "admin"]);
+  if ("error" in auth) {
+    return NextResponse.json({ error: auth.error }, { status: auth.status });
+  }
+
+  const { id } = await context.params;
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return NextResponse.json({ error: "Supabase service role not configured" }, { status: 503 });
+  }
+
+  const { data: existing } = await admin
+    .from("listings")
+    .select("id, vendor:vendors(owner_id)")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (!existing) {
+    return NextResponse.json({ error: "Listing not found" }, { status: 404 });
+  }
+
+  const isAdmin = auth.context.profile.role === "admin";
+  const ownerId = (existing.vendor as unknown as { owner_id?: string } | null)?.owner_id;
+  if (!isAdmin && ownerId !== auth.context.userId) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+
+  const { error } = await admin.from("listings").delete().eq("id", id);
+  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+
+  return NextResponse.json({ deleted: true });
+}

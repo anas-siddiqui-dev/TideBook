@@ -1,0 +1,49 @@
+{
+  "name": "TideBook — Coastal Trip Planning & Safety",
+  "short_name": "TideBook",
+  "description": "AI-powered coastal trip planning with sea-condition gating (GO / CAUTION / NO-GO), smart matching for beach huts, boats, and jet skis, and operator-approved booking.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f8fafc",
+  "theme_color": "#0A2540",
+  "categories": ["travel", "lifestyle", "sports"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [],
+  "shortcuts": [
+    {
+      "name": "Explore Listings",
+      "short_name": "Explore",
+      "description": "Find boats, beach huts, and jet skis",
+      "url": "/explore",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Sea Safety",
+      "short_name": "Safety",
+      "description": "Check live GO / CAUTION / NO-GO sea conditions",
+      "url": "/safety",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "My Bookings",
+      "short_name": "Bookings",
+      "description": "View your trip bookings",
+      "url": "/bookings",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
