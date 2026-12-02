@@ -28,10 +28,37 @@ export async function PATCH(
     return NextResponse.json({ error: "Supabase service role not configured" }, { status: 503 });
   }
 
+  const { data: currentListing, error: currentListingError } = await admin
+    .from("listings")
+    .select("latitude, longitude")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (currentListingError || !currentListing) {
+    return NextResponse.json({ error: "Listing not found" }, { status: 404 });
+  }
+
+  const hasCoordinates =
+    currentListing.latitude != null && currentListing.longitude != null;
+  if (
+    parsed.data.approval_status === "approved" &&
+    hasCoordinates &&
+    !parsed.data.location_verified
+  ) {
+    return NextResponse.json(
+      { error: "Review the map location and confirm it before approving this listing." },
+      { status: 400 }
+    );
+  }
+
   const { data: listing, error } = await admin
     .from("listings")
     .update({
       approval_status: parsed.data.approval_status,
+      location_verified:
+        parsed.data.approval_status === "approved" &&
+        hasCoordinates &&
+        parsed.data.location_verified === true,
       rejection_reason:
         parsed.data.approval_status === "rejected"
           ? parsed.data.rejection_reason ?? null

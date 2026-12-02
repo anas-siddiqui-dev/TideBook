@@ -48,6 +48,11 @@ export default async function HomePage() {
 
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-14">
         <SetupBanner status={integrationStatus} />
+        {searchResult.error && (
+          <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            {searchResult.error}
+          </p>
+        )}
 
         {/* Popular Categories */}
         <section aria-labelledby="categories-heading" className="space-y-5">

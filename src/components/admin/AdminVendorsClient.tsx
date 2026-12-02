@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/ToastProvider";
+import { ClientLocationMap } from "@/components/location/ClientLocationMap";
 import type { Vendor, VendorStatus } from "@/types/database";
 
 export function AdminVendorsClient({ vendors }: { vendors: Vendor[] }) {
@@ -10,6 +11,7 @@ export function AdminVendorsClient({ vendors }: { vendors: Vendor[] }) {
   const { notify } = useToast();
   const [reasonMap, setReasonMap] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [verifiedLocations, setVerifiedLocations] = useState<Record<string, boolean>>({});
 
   const moderate = async (id: string, status: VendorStatus) => {
     setBusyId(id);
@@ -20,6 +22,7 @@ export function AdminVendorsClient({ vendors }: { vendors: Vendor[] }) {
         body: JSON.stringify({
           status,
           rejection_reason: reasonMap[id]?.trim() || undefined,
+          location_verified: verifiedLocations[id] ?? false,
         }),
       });
       const data = await res.json();
@@ -63,6 +66,39 @@ export function AdminVendorsClient({ vendors }: { vendors: Vendor[] }) {
               </p>
             </div>
           </div>
+
+          {v.latitude != null && v.longitude != null ? (
+            <div className="space-y-2">
+              <ClientLocationMap
+                latitude={v.latitude}
+                longitude={v.longitude}
+                label={`Review ${v.business_name} base location`}
+                height={180}
+                onChange={() => undefined}
+              />
+              <p className="text-xs text-slate-600">
+                Declared service radius: {Math.round((v.service_radius_m ?? 25000) / 1000)} km
+              </p>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={verifiedLocations[v.id] ?? v.location_verified ?? false}
+                  onChange={(event) =>
+                    setVerifiedLocations((previous) => ({
+                      ...previous,
+                      [v.id]: event.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                I reviewed this precise location on the map
+              </label>
+            </div>
+          ) : (
+            <p className="text-xs text-amber-800">
+              No precise business coordinates supplied. The operator can still be approved, but will not appear in radius-based search.
+            </p>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
             <input

@@ -11,6 +11,8 @@ interface ListingCardProps {
 }
 
 export function ListingCard({ listing, matchScore, matchReasons }: ListingCardProps) {
+  const publicVendor =
+    listing.vendor && "public_contact_email" in listing.vendor ? listing.vendor : null;
   const coverImage =
     listing.images?.find((img) => img.is_cover)?.public_url ||
     listing.images?.[0]?.public_url ||
@@ -76,7 +78,14 @@ export function ListingCard({ listing, matchScore, matchReasons }: ListingCardPr
           <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
             <span className="inline-flex items-center gap-1 truncate">
               <MapPin className="h-3.5 w-3.5 text-teal-700 shrink-0" />
-              {listing.destination?.name || listing.meeting_point}
+              {listing.locality
+                ? `${listing.locality}${listing.country_code ? `, ${listing.country_code}` : ""}`
+                : listing.destination?.name || listing.meeting_point}
+              {listing.distance_m != null && (
+                <span className="ml-1 shrink-0">
+                  · {(listing.distance_m / 1000).toFixed(1)} km
+                </span>
+              )}
             </span>
             {listing.review_count > 0 && (
               <span className="inline-flex items-center gap-1 font-semibold text-slate-800 shrink-0">
@@ -138,22 +147,33 @@ export function ListingCard({ listing, matchScore, matchReasons }: ListingCardPr
           >
             Book Now
           </Link>
-          {listing.vendor?.whatsapp_number ? (
+          {publicVendor?.public_whatsapp_number ? (
             <a
-              href={`https://wa.me/${listing.vendor.whatsapp_number.replace(/\D/g, "")}`}
+              href={`https://wa.me/${publicVendor.public_whatsapp_number.replace(/\D/g, "")}`}
               target="_blank"
               rel="noreferrer"
               className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 px-2 text-xs font-semibold text-slate-800"
             >
               WhatsApp
             </a>
-          ) : (
+          ) : publicVendor?.public_contact_phone ? (
             <a
-              href={`tel:${listing.vendor?.contact_phone ?? ""}`}
+              href={`tel:${publicVendor.public_contact_phone}`}
               className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 px-2 text-xs font-semibold text-slate-800"
             >
               Call Host
             </a>
+          ) : publicVendor?.public_contact_email ? (
+            <a
+              href={`mailto:${publicVendor.public_contact_email}`}
+              className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 px-2 text-xs font-semibold text-slate-800"
+            >
+              Email Host
+            </a>
+          ) : (
+            <span className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 px-2 text-center text-[11px] font-semibold text-slate-600">
+              Contact private
+            </span>
           )}
           <Link
             href="/agents"

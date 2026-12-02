@@ -4,6 +4,7 @@ import type {
   ExperienceLevel,
   Listing,
   ListingCategory,
+  PublicVendor,
   SafetyStatus,
 } from "@/types/database";
 
@@ -14,6 +15,10 @@ export interface SearchListingsParams {
   safety?: "GO" | "CAUTION" | "ALL";
   guests?: number;
   maxPrice?: number;
+  currency?: string;
+  latitude?: number;
+  longitude?: number;
+  radiusKm?: number;
   sort?: "recommended" | "price_asc" | "price_desc" | "rating";
   page?: number;
   pageSize?: number;
@@ -25,7 +30,11 @@ export interface SmartMatchInput {
   category?: ListingCategory | "all";
   guests?: number;
   maxBudget?: number;
+  currency?: string;
   experienceLevel?: ExperienceLevel;
+  latitude?: number;
+  longitude?: number;
+  radiusKm?: number;
 }
 
 export interface MatchedListing extends Listing {
@@ -33,6 +42,9 @@ export interface MatchedListing extends Listing {
   matchReasons: string[];
   bookingBlockedBySafety: boolean;
 }
+
+const MARKETPLACE_UNAVAILABLE_MESSAGE =
+  "Marketplace search is unavailable. Check database connectivity and apply pending Supabase migrations.";
 
 const EXP_RANK: Record<ExperienceLevel, number> = {
   beginner: 1,
@@ -45,6 +57,7 @@ export async function searchListings(params: SearchListingsParams) {
   if (!supabase) {
     return {
       configured: false,
+      error: null,
       items: [] as Listing[],
       total: 0,
       page: 1,
@@ -55,104 +68,167 @@ export async function searchListings(params: SearchListingsParams) {
 
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(24, Math.max(1, params.pageSize ?? 9));
+  const currency = params.currency?.trim();
+  if (currency && !/^[A-Za-z]{3}$/.test(currency)) {
+    throw new Error("Currency filter must be a three-letter ISO 4217 code.");
+  }
+  if (
+    params.maxPrice !== undefined &&
+    (!Number.isFinite(params.maxPrice) ||
+      params.maxPrice < 0 ||
+      !currency)
+  ) {
+    throw new Error("A valid currency code is required with a maximum price.");
+  }
 
-  const [{ data: destData }, { data: safetyData }, listingsRes] = await Promise.all([
+  const hasLatitude = params.latitude !== undefined;
+  const hasLongitude = params.longitude !== undefined;
+  const hasRadius = params.radiusKm !== undefined;
+  if (
+    hasLatitude !== hasLongitude ||
+    (hasRadius && (!hasLatitude || !hasLongitude)) ||
+    (hasLatitude &&
+      (!Number.isFinite(params.latitude) ||
+        !Number.isFinite(params.longitude) ||
+        params.latitude! < -90 ||
+        params.latitude! > 90 ||
+        params.longitude! < -180 ||
+        params.longitude! > 180)) ||
+    (hasRadius && (params.radiusKm! < 1 || params.radiusKm! > 500))
+  ) {
+    throw new Error("Invalid location search coordinates or radius.");
+  }
+
+  const [destinationsRes, searchRes] = await Promise.all([
     supabase.from("destinations").select("*").eq("is_active", true).order("name"),
-    supabase.from("current_safety_statuses").select("*"),
-    supabase
-      .from("listings")
-      .select(
-        "*, destination:destinations(*), vendor:vendors(*), images:listing_images(*)"
-      )
-      .eq("approval_status", "approved")
-      .eq("is_available", true),
+    supabase.rpc("search_public_listings", {
+      p_query: params.query?.trim() || null,
+      p_destination_id:
+        params.destinationId && params.destinationId !== "all"
+          ? params.destinationId
+          : null,
+      p_latitude: params.latitude ?? null,
+      p_longitude: params.longitude ?? null,
+      p_radius_m: hasRadius ? Math.round(params.radiusKm! * 1000) : null,
+      p_category: params.category && params.category !== "all" ? params.category : null,
+      p_min_capacity: params.guests && params.guests > 0 ? params.guests : null,
+      p_max_price: params.maxPrice && params.maxPrice > 0 ? params.maxPrice : null,
+      p_currency: currency?.toUpperCase() || null,
+      p_safety: params.safety ?? "ALL",
+      p_sort: params.sort ?? "recommended",
+      p_page: page,
+      p_page_size: pageSize,
+    }),
   ]);
-
-  const safetyMap = new Map<string, SafetyStatus>();
-  for (const s of (safetyData ?? []) as SafetyStatus[]) {
-    safetyMap.set(`${s.destination_id}:${s.category}`, s);
+  if (destinationsRes.error || searchRes.error) {
+    console.error("Public marketplace search failed", {
+      destinationErrorCode: destinationsRes.error?.code,
+      searchErrorCode: searchRes.error?.code,
+    });
+    return {
+      configured: true,
+      error: MARKETPLACE_UNAVAILABLE_MESSAGE,
+      items: [] as Listing[],
+      total: 0,
+      page,
+      totalPages: 1,
+      destinations: (destinationsRes.data ?? []) as Destination[],
+    };
   }
 
-  let items = ((listingsRes.data ?? []) as Listing[])
-    .filter((l) => l.vendor?.status === "approved")
-    .map((l) => ({
-      ...l,
-      safety: safetyMap.get(`${l.destination_id}:${l.category}`) ?? null,
-    }));
+  const orderedMatches = (searchRes.data ?? []) as Array<{
+    listing_id: string;
+    distance_m: number | null;
+    total_count: number;
+  }>;
+  const ids = orderedMatches.map((match) => match.listing_id);
+  const total = Number(orderedMatches[0]?.total_count ?? 0);
 
-  if (params.query?.trim()) {
-    const q = params.query.trim().toLowerCase();
-    items = items.filter(
-      (l) =>
-        l.title.toLowerCase().includes(q) ||
-        l.summary.toLowerCase().includes(q) ||
-        l.destination?.name.toLowerCase().includes(q) ||
-        l.destination?.region.toLowerCase().includes(q) ||
-        l.amenities.some((a) => a.toLowerCase().includes(q))
-    );
-  }
-
-  if (params.destinationId && params.destinationId !== "all") {
-    items = items.filter((l) => l.destination_id === params.destinationId);
-  }
-
-  if (params.category && params.category !== "all") {
-    items = items.filter((l) => l.category === params.category);
-  }
-
-  if (params.guests && params.guests > 0) {
-    items = items.filter((l) => l.capacity >= params.guests!);
-  }
-
-  if (params.maxPrice && params.maxPrice > 0) {
-    items = items.filter((l) => Number(l.price_amount) <= params.maxPrice!);
-  }
-
-  if (params.safety === "GO") {
-    items = items.filter((l) => l.safety?.status === "GO");
-  } else if (params.safety === "CAUTION") {
-    items = items.filter(
-      (l) => l.safety?.status === "GO" || l.safety?.status === "CAUTION"
-    );
-  }
-
-  switch (params.sort) {
-    case "price_asc":
-      items.sort((a, b) => Number(a.price_amount) - Number(b.price_amount));
-      break;
-    case "price_desc":
-      items.sort((a, b) => Number(b.price_amount) - Number(a.price_amount));
-      break;
-    case "rating":
-      items.sort((a, b) => Number(b.rating_avg) - Number(a.rating_avg));
-      break;
-    default: {
-      const rankSafety = (s?: SafetyStatus | null) => {
-        if (!s) return 1;
-        if (s.status === "GO") return 4;
-        if (s.status === "CAUTION") return 3;
-        if (s.status === "UNAVAILABLE") return 2;
-        return 0;
+  let items: Listing[] = [];
+  if (ids.length > 0) {
+    const { data: listingRows, error: listingsError } = await supabase
+      .from("public_listings")
+      .select("*, destination:destinations(*), images:listing_images(*)")
+      .in("id", ids);
+    if (listingsError) {
+      console.error("Public listing details query failed", { errorCode: listingsError.code });
+      return {
+        configured: true,
+        error: MARKETPLACE_UNAVAILABLE_MESSAGE,
+        items: [] as Listing[],
+        total: 0,
+        page,
+        totalPages: 1,
+        destinations: (destinationsRes.data ?? []) as Destination[],
       };
-      items.sort((a, b) => {
-        const safetyDiff = rankSafety(b.safety) - rankSafety(a.safety);
-        if (safetyDiff !== 0) return safetyDiff;
-        return Number(b.rating_avg) - Number(a.rating_avg);
-      });
     }
+
+    const listingRowsTyped = (listingRows ?? []) as Listing[];
+    const vendorIds = [...new Set(listingRowsTyped.map((listing) => listing.vendor_id))];
+    const destinationIds = [...new Set(listingRowsTyped.map((listing) => listing.destination_id))];
+    const [{ data: safetyData, error: safetyError }, { data: vendors, error: vendorsError }] =
+      await Promise.all([
+        supabase
+          .from("current_safety_statuses")
+          .select("*")
+          .in("destination_id", destinationIds),
+        supabase.from("public_vendors").select("*").in("id", vendorIds),
+      ]);
+    if (safetyError || vendorsError) {
+      console.error("Public listing metadata query failed", {
+        safetyErrorCode: safetyError?.code,
+        vendorErrorCode: vendorsError?.code,
+      });
+      return {
+        configured: true,
+        error: MARKETPLACE_UNAVAILABLE_MESSAGE,
+        items: [] as Listing[],
+        total: 0,
+        page,
+        totalPages: 1,
+        destinations: (destinationsRes.data ?? []) as Destination[],
+      };
+    }
+
+    const safetyMap = new Map<string, SafetyStatus>();
+    for (const status of (safetyData ?? []) as SafetyStatus[]) {
+      safetyMap.set(`${status.destination_id}:${status.category}`, status);
+    }
+    const vendorMap = new Map(
+      ((vendors ?? []) as PublicVendor[]).map((vendor) => [vendor.id, vendor])
+    );
+    const distanceMap = new Map(
+      orderedMatches.map((match) => [match.listing_id, match.distance_m])
+    );
+    const itemMap = new Map(
+      listingRowsTyped.map((listing) => [
+        listing.id,
+        {
+          ...listing,
+          vendor: vendorMap.get(listing.vendor_id),
+          safety: safetyMap.get(`${listing.destination_id}:${listing.category}`) ?? null,
+          distance_m: distanceMap.get(listing.id) ?? null,
+        },
+      ])
+    );
+    const orderedItems: Listing[] = [];
+    for (const id of ids) {
+      const listing = itemMap.get(id);
+      if (listing) orderedItems.push(listing);
+    }
+    items = orderedItems;
   }
 
-  const total = items.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const paged = items.slice((page - 1) * pageSize, page * pageSize);
 
   return {
     configured: true,
-    items: paged,
+    error: null,
+    items,
     total,
     page,
     totalPages,
-    destinations: (destData ?? []) as Destination[],
+    destinations: (destinationsRes.data ?? []) as Destination[],
   };
 }
 
@@ -258,15 +334,22 @@ export async function smartMatchListings(input: SmartMatchInput): Promise<{
   configured: boolean;
   aiEnhanced: boolean;
   matches: MatchedListing[];
+  error?: string;
 }> {
-  const { configured, items } = await searchListings({
+  const { configured, items, error } = await searchListings({
     destinationId: input.destinationId,
     category: input.category,
-    pageSize: 50,
+    latitude: input.latitude,
+    longitude: input.longitude,
+    radiusKm: input.radiusKm,
+    pageSize: 24,
   });
 
   if (!configured) {
     return { configured: false, aiEnhanced: false, matches: [] };
+  }
+  if (error) {
+    return { configured: true, aiEnhanced: false, matches: [], error };
   }
 
   const intent = input.intentText
@@ -318,10 +401,10 @@ export async function smartMatchListings(input: SmartMatchInput): Promise<{
       }
     }
 
-    if (targetBudget) {
-      if (Number(item.price_amount) <= targetBudget) {
+    if (targetBudget && input.currency) {
+      if (item.currency.toUpperCase() === input.currency.toUpperCase() && Number(item.price_amount) <= targetBudget) {
         score += 10;
-        reasons.push(`Within \$${targetBudget} budget`);
+        reasons.push(`Within ${input.currency.toUpperCase()} ${targetBudget} budget`);
       } else {
         score -= 15;
       }

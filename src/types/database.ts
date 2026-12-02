@@ -35,8 +35,14 @@ export interface Destination {
   name: string;
   region: string;
   country: string;
+  country_code?: string | null;
+  locality?: string | null;
+  admin_area?: string | null;
+  time_zone?: string | null;
+  default_currency?: string | null;
   latitude: number;
   longitude: number;
+  location?: unknown;
   description: string;
   hero_image_url: string | null;
   highlights: string[];
@@ -60,12 +66,37 @@ export interface Vendor {
   license_number: string | null;
   base_location: string;
   destination_id: string | null;
+  country_code?: string | null;
+  locality?: string | null;
+  admin_area?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  location_verified?: boolean;
+  service_radius_m?: number;
+  contact_email_public?: boolean;
+  contact_phone_public?: boolean;
+  whatsapp_public?: boolean;
+  pickup_location_public?: boolean;
   status: VendorStatus;
   rejection_reason: string | null;
   approved_by: string | null;
   approved_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface PublicVendor {
+  id: string;
+  business_name: string;
+  slug: string;
+  description: string;
+  base_location: string | null;
+  destination_id: string | null;
+  status: "approved";
+  public_contact_email: string | null;
+  public_contact_phone: string | null;
+  public_whatsapp_number: string | null;
+  public_pickup_location: string | null;
 }
 
 export interface ListingImage {
@@ -83,6 +114,14 @@ export interface Listing {
   id: string;
   vendor_id: string;
   destination_id: string;
+  country_code?: string | null;
+  locality?: string | null;
+  admin_area?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  time_zone?: string | null;
+  location_verified?: boolean;
+  distance_m?: number | null;
   slug: string;
   title: string;
   category: ListingCategory;
@@ -105,7 +144,7 @@ export interface Listing {
   created_at: string;
   updated_at: string;
   destination?: Destination;
-  vendor?: Vendor;
+  vendor?: Vendor | PublicVendor;
   images?: ListingImage[];
   safety?: SafetyStatus | null;
 }
@@ -189,7 +228,7 @@ export interface Booking {
   updated_at: string;
   listing?: Listing;
   destination?: Destination;
-  vendor?: Vendor;
+  vendor?: Vendor | PublicVendor;
   customer?: Pick<Profile, "id" | "full_name" | "email" | "phone" | "experience_level">;
 }
 

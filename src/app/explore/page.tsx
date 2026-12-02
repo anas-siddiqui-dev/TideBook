@@ -35,6 +35,23 @@ export default async function ExplorePage({
       ? sortRaw
       : "recommended"
   ) as "recommended" | "price_asc" | "price_desc" | "rating";
+  const nearLat = Number(getStr("nearLat"));
+  const nearLon = Number(getStr("nearLon"));
+  const radiusKm = Number(getStr("radiusKm"));
+  const validNearPoint =
+    Number.isFinite(nearLat) &&
+    Number.isFinite(nearLon) &&
+    nearLat >= -90 &&
+    nearLat <= 90 &&
+    nearLon >= -180 &&
+    nearLon <= 180;
+  const validRadius = Number.isFinite(radiusKm) && radiusKm >= 1 && radiusKm <= 500;
+  const validNearSearch = validNearPoint && validRadius;
+  const rawMaxPrice = getStr("maxPrice");
+  const parsedMaxPrice = rawMaxPrice === undefined ? undefined : Number(rawMaxPrice);
+  const rawCurrency = getStr("currency")?.trim();
+  const currency =
+    rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : undefined;
 
   const [integrationStatus, results] = await Promise.all([
     Promise.resolve(getIntegrationStatus()),
@@ -44,7 +61,14 @@ export default async function ExplorePage({
       category,
       safety,
       guests: getStr("guests") ? Number(getStr("guests")) : undefined,
-      maxPrice: getStr("maxPrice") ? Number(getStr("maxPrice")) : undefined,
+      maxPrice:
+        Number.isFinite(parsedMaxPrice) && parsedMaxPrice! >= 0 && currency
+          ? parsedMaxPrice
+          : undefined,
+      currency,
+      latitude: validNearSearch ? nearLat : undefined,
+      longitude: validNearSearch ? nearLon : undefined,
+      radiusKm: validNearSearch ? radiusKm : undefined,
       sort,
       page: getStr("page") ? Number(getStr("page")) : 1,
       pageSize: 9,
@@ -72,6 +96,7 @@ export default async function ExplorePage({
           initialTotalPages={results.totalPages}
           destinations={results.destinations}
           configured={results.configured}
+          searchError={results.error}
         />
       </Suspense>
     </div>

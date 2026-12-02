@@ -14,15 +14,31 @@ export async function GET() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return NextResponse.json({ bookings: [] });
 
-  const { data } = await supabase
+  const { data: bookingRows } = await supabase
     .from("bookings")
-    .select(
-      "*, listing:listings(id, title, slug, category, price_amount, price_unit), destination:destinations(id, name, slug), vendor:vendors(id, business_name, contact_phone)"
-    )
+    .select("*")
     .eq("customer_id", auth.userId)
     .order("created_at", { ascending: false });
 
-  return NextResponse.json({ bookings: data ?? [] });
+  const listingIds = [...new Set((bookingRows ?? []).map((booking) => booking.listing_id))];
+  const vendorIds = [...new Set((bookingRows ?? []).map((booking) => booking.vendor_id))];
+  const [listingsResult, vendorsResult] = await Promise.all([
+    listingIds.length
+      ? supabase.from("public_listings").select("id,title,slug,category,time_zone").in("id", listingIds)
+      : Promise.resolve({ data: [] }),
+    vendorIds.length
+      ? supabase.from("public_vendors").select("*").in("id", vendorIds)
+      : Promise.resolve({ data: [] }),
+  ]);
+  const listingMap = new Map((listingsResult.data ?? []).map((listing) => [listing.id, listing]));
+  const vendorMap = new Map((vendorsResult.data ?? []).map((vendor) => [vendor.id, vendor]));
+  const bookings = (bookingRows ?? []).map((booking) => ({
+    ...booking,
+    listing: listingMap.get(booking.listing_id) ?? undefined,
+    vendor: vendorMap.get(booking.vendor_id) ?? undefined,
+  }));
+
+  return NextResponse.json({ bookings });
 }
 
 export async function POST(request: Request) {

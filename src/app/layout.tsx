@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Plus_Jakarta_Sans, Outfit } from "next/font/google";
+import "leaflet/dist/leaflet.css";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui/ToastProvider";
 import { SiteHeader } from "@/components/layout/SiteHeader";

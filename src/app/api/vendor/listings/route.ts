@@ -66,6 +66,13 @@ export async function POST(request: Request) {
       cancellation_policy: parsed.data.cancellation_policy,
       meeting_point: parsed.data.meeting_point,
       is_available: parsed.data.is_available,
+      country_code: parsed.data.country_code ?? null,
+      locality: parsed.data.locality ?? null,
+      admin_area: parsed.data.admin_area ?? null,
+      latitude: parsed.data.latitude ?? null,
+      longitude: parsed.data.longitude ?? null,
+      time_zone: parsed.data.time_zone ?? null,
+      location_verified: false,
       approval_status: approvalStatus,
     })
     .select("*")

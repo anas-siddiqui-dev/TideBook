@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Calendar, Users, ShieldAlert, ShieldX, CheckCircle2, Info } from "lucide-react";
 import { useToast } from "@/components/ui/ToastProvider";
-import { formatCurrency, formatPriceUnit } from "@/lib/utils";
+import { formatCurrency, formatPriceUnit, getCalendarDateInTimeZone } from "@/lib/utils";
 import type { SafetyGrade } from "@/types/database";
 
 interface BookingPanelProps {
@@ -18,6 +18,7 @@ interface BookingPanelProps {
   blockedDates: string[];
   isSignedIn: boolean;
   stripeConfigured: boolean;
+  destinationTimeZone?: string | null;
 }
 
 export function BookingPanel({
@@ -30,10 +31,11 @@ export function BookingPanel({
   blockedDates,
   isSignedIn,
   stripeConfigured,
+  destinationTimeZone,
 }: BookingPanelProps) {
   const router = useRouter();
   const { notify } = useToast();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getCalendarDateInTimeZone(destinationTimeZone);
 
   const [requestType, setRequestType] = useState<"booking" | "enquiry">(
     safetyStatus === "NO-GO" ? "enquiry" : "booking"
@@ -188,6 +190,10 @@ export function BookingPanel({
                 className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
               />
             </div>
+            <p className="mt-1 text-[11px] text-slate-500">
+              Dates use the destination&apos;s local calendar
+              {destinationTimeZone ? ` (${destinationTimeZone})` : ""}.
+            </p>
             {isDateBlocked && (
               <p className="mt-1 text-xs font-medium text-rose-600">
                 Operator blocked this date. Choose another day.

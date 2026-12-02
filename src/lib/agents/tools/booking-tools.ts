@@ -20,10 +20,11 @@ export const bookingAgentToolDeclarations = [
             destination_id: { type: "string" as const, description: "Destination UUID to search within" },
             category: {
               type: "string" as const,
-              enum: ["boat", "beach_hut", "jet_ski", "all"],
+              enum: ["boat", "beach_hut", "jet_ski", "coastal_gear", "all"],
             },
             guests: { type: "number" as const, description: "Required guest capacity" },
-            max_price: { type: "number" as const, description: "Max price per unit in GBP" },
+            max_price: { type: "number" as const, description: "Max numeric listing price per stated unit" },
+            currency: { type: "string" as const, description: "ISO 4217 currency required with max_price" },
             query: { type: "string" as const, description: "Free text search" },
           },
           required: [],
@@ -64,7 +65,7 @@ export const bookingAgentToolDeclarations = [
             destination_id: { type: "string" as const },
             category: {
               type: "string" as const,
-              enum: ["boat", "beach_hut", "jet_ski"],
+              enum: ["boat", "beach_hut", "jet_ski", "coastal_gear"],
             },
           },
           required: ["destination_id", "category"],
@@ -117,27 +118,101 @@ export async function runBookingTool(
   try {
     switch (toolName) {
       case "search_available_listings": {
+        const maxPrice = args.max_price === undefined ? undefined : Number(args.max_price);
+        const requestedGuests = args.guests === undefined ? undefined : Number(args.guests);
+        if (
+          requestedGuests !== undefined &&
+          (!Number.isInteger(requestedGuests) || requestedGuests < 1 || requestedGuests > 100)
+        ) {
+          return { result: null, error: "Guest capacity must be between 1 and 100." };
+        }
+        if (
+          maxPrice !== undefined &&
+          (!Number.isFinite(maxPrice) ||
+            maxPrice < 0 ||
+            typeof args.currency !== "string" ||
+            !/^[A-Za-z]{3}$/.test(args.currency))
+        ) {
+          return { result: null, error: "Use a non-negative maximum price and its ISO currency code." };
+        }
         let q = admin
-          .from("listings")
+          .from("public_listings")
           .select(
-            "id, title, category, price_per_unit, pricing_unit, capacity, description, destination_id, vendor_id, destination:destinations(name, region), vendor:vendors(business_name)"
+            "id, title, category, price_amount, price_unit, currency, capacity, description, destination_id, vendor_id, country_code, locality, time_zone"
           )
-          .eq("approval_status", "approved")
           .eq("is_available", true)
           .limit(6);
 
         if (args.destination_id) q = q.eq("destination_id", String(args.destination_id));
-        if (args.category && args.category !== "all") q = q.eq("category", String(args.category));
-        if (args.guests) q = q.gte("capacity", Number(args.guests));
-        if (args.max_price) q = q.lte("price_per_unit", Number(args.max_price));
-        if (args.query) q = q.or(`title.ilike.%${args.query}%,description.ilike.%${args.query}%`);
+        if (
+          args.category &&
+          ["boat", "beach_hut", "jet_ski", "coastal_gear"].includes(String(args.category))
+        ) {
+          q = q.eq("category", String(args.category));
+        }
+        if (requestedGuests !== undefined) q = q.gte("capacity", requestedGuests);
+        if (maxPrice !== undefined) {
+          q = q.eq("currency", String(args.currency).toUpperCase()).lte("price_amount", maxPrice);
+        }
+        if (typeof args.query === "string" && args.query.trim()) {
+          q = q.ilike("title", `%${args.query.trim().slice(0, 100)}%`);
+        }
 
         const { data, error } = await q;
         if (error) return { result: null, error: error.message };
-        return { result: { listings: data ?? [], count: data?.length ?? 0 } };
+        const rows = data ?? [];
+        const vendorIds = [...new Set(rows.map((listing) => listing.vendor_id))];
+        const destinationIds = [...new Set(rows.map((listing) => listing.destination_id))];
+        const [{ data: vendors }, { data: safetyRows }] = await Promise.all([
+          vendorIds.length
+            ? admin.from("public_vendors").select("*").in("id", vendorIds)
+            : Promise.resolve({ data: [] }),
+          destinationIds.length
+            ? admin
+                .from("current_safety_statuses")
+                .select("*")
+                .in("destination_id", destinationIds)
+            : Promise.resolve({ data: [] }),
+        ]);
+        if ((vendorIds.length && !vendors) || (destinationIds.length && !safetyRows)) {
+          return { result: null, error: "Could not load safe listing details." };
+        }
+        const vendorMap = new Map((vendors ?? []).map((vendor) => [vendor.id, vendor]));
+        const safetyMap = new Map(
+          (safetyRows ?? []).map((status) => [`${status.destination_id}:${status.category}`, status])
+        );
+        return {
+          result: {
+            listings: rows.map((listing) => ({
+              ...listing,
+              vendor: vendorMap.get(listing.vendor_id) ?? null,
+              safety: safetyMap.get(`${listing.destination_id}:${listing.category}`) ?? {
+                status: "UNAVAILABLE",
+                is_live_verified: false,
+              },
+            })),
+            count: rows.length,
+          },
+        };
       }
 
       case "check_listing_availability": {
+        const tripDate = String(args.trip_date ?? "");
+        const parsedTripDate = new Date(`${tripDate}T00:00:00.000Z`);
+        if (
+          !/^\d{4}-\d{2}-\d{2}$/.test(tripDate) ||
+          !Number.isFinite(parsedTripDate.getTime()) ||
+          parsedTripDate.toISOString().slice(0, 10) !== tripDate
+        ) {
+          return { result: null, error: "Use a real trip date in YYYY-MM-DD format." };
+        }
+        const { data: listing } = await admin
+          .from("public_listings")
+          .select("id")
+          .eq("id", String(args.listing_id))
+          .eq("is_available", true)
+          .maybeSingle();
+        if (!listing) return { result: null, error: "Listing not found or unavailable." };
         const { data: blocked } = await admin
           .from("listing_availability")
           .select("blocked_date, reason")
@@ -157,14 +232,23 @@ export async function runBookingTool(
 
       case "get_listing_detail": {
         const { data, error } = await admin
-          .from("listings")
-          .select("*, destination:destinations(*), vendor:vendors(business_name, contact_email, status)")
+          .from("public_listings")
+          .select("*, destination:destinations(*)")
           .eq("id", String(args.listing_id))
           .maybeSingle();
 
         if (error) return { result: null, error: error.message };
         if (!data) return { result: null, error: "Listing not found" };
-        return { result: data };
+        const [{ data: vendor }, { data: safety }] = await Promise.all([
+          admin.from("public_vendors").select("*").eq("id", data.vendor_id).maybeSingle(),
+          admin
+            .from("current_safety_statuses")
+            .select("*")
+            .eq("destination_id", data.destination_id)
+            .eq("category", data.category)
+            .maybeSingle(),
+        ]);
+        return { result: { ...data, vendor, safety: safety ?? null } };
       }
 
       case "get_safety_for_booking": {

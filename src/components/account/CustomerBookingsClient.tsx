@@ -80,7 +80,9 @@ export function CustomerBookingsClient({ bookings }: { bookings: Booking[] }) {
               </Link>
 
               <p className="text-xs text-slate-600">
-                Date: <strong>{b.trip_date}</strong> · {b.guest_count} guests ·{" "}
+                Date: <strong>{b.trip_date}</strong>{" "}
+                {b.listing?.time_zone ? `(${b.listing.time_zone} local date)` : "(local destination date)"} ·{" "}
+                {b.guest_count} guests ·{" "}
                 {formatCurrency(Number(b.total_amount), b.currency)} · Operator:{" "}
                 {b.vendor?.business_name}
               </p>
@@ -93,20 +95,35 @@ export function CustomerBookingsClient({ bookings }: { bookings: Booking[] }) {
 
               {(b.status === "approved" || b.status === "completed") && b.vendor && (
                 <div className="flex flex-wrap gap-2 pt-1">
-                  <a href={`mailto:${b.vendor.contact_email}`} className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800">
-                    Email host
-                  </a>
-                  <a href={`tel:${b.vendor.contact_phone}`} className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800">
-                    Call host
-                  </a>
-                  {b.vendor.whatsapp_number && (
-                    <a href={`https://wa.me/${b.vendor.whatsapp_number.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800">
+                  {"public_contact_email" in b.vendor && b.vendor.public_contact_email && (
+                    <a href={`mailto:${b.vendor.public_contact_email}`} className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800">
+                      Email host
+                    </a>
+                  )}
+                  {"public_contact_phone" in b.vendor && b.vendor.public_contact_phone && (
+                    <a href={`tel:${b.vendor.public_contact_phone}`} className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800">
+                      Call host
+                    </a>
+                  )}
+                      {"public_whatsapp_number" in b.vendor && b.vendor.public_whatsapp_number && (
+                        <a href={`https://wa.me/${b.vendor.public_whatsapp_number.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800">
                       WhatsApp
                     </a>
                   )}
-                  <span className="inline-flex h-9 items-center rounded-lg bg-slate-50 px-3 text-xs text-slate-700">
-                    Pickup: {b.vendor.pickup_location || b.vendor.base_location}
-                  </span>
+                  {"public_pickup_location" in b.vendor && b.vendor.public_pickup_location && (
+                    <span className="inline-flex h-9 items-center rounded-lg bg-slate-50 px-3 text-xs text-slate-700">
+                      Pickup: {b.vendor.public_pickup_location}
+                    </span>
+                  )}
+                  {"public_contact_email" in b.vendor &&
+                    !b.vendor.public_contact_email &&
+                    !b.vendor.public_contact_phone &&
+                    !b.vendor.public_whatsapp_number &&
+                    !b.vendor.public_pickup_location && (
+                      <span className="text-xs text-slate-500">
+                        The operator has not made direct contact details public.
+                      </span>
+                    )}
                 </div>
               )}
             </div>

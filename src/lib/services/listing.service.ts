@@ -1,5 +1,5 @@
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { Listing, SafetyStatus } from "@/types/database";
+import type { Listing, PublicVendor, SafetyStatus } from "@/types/database";
 
 export async function getListingDetailByIdOrSlug(idOrSlug: string) {
   const supabase = await createSupabaseServerClient();
@@ -9,8 +9,9 @@ export async function getListingDetailByIdOrSlug(idOrSlug: string) {
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
 
   const query = supabase
-    .from("listings")
-    .select("*, destination:destinations(*), vendor:vendors(*), images:listing_images(*)");
+    .from("public_listings")
+    .select("*, destination:destinations(*), images:listing_images(*)")
+    .eq("is_available", true);
 
   const { data: listing } = await (isUuid
     ? query.eq("id", idOrSlug).maybeSingle<Listing>()
@@ -20,7 +21,7 @@ export async function getListingDetailByIdOrSlug(idOrSlug: string) {
     return { configured: true, listing: null, reviews: [], blockedDates: [] };
   }
 
-  const [{ data: safety }, { data: reviews }, { data: blockedDates }] = await Promise.all([
+  const [{ data: safety }, { data: reviews }, { data: blockedDates }, { data: vendor }] = await Promise.all([
     supabase
       .from("current_safety_statuses")
       .select("*")
@@ -38,11 +39,20 @@ export async function getListingDetailByIdOrSlug(idOrSlug: string) {
       .select("blocked_date, reason")
       .eq("listing_id", listing.id)
       .gte("blocked_date", new Date().toISOString().slice(0, 10)),
+    supabase
+      .from("public_vendors")
+      .select("*")
+      .eq("id", listing.vendor_id)
+      .maybeSingle(),
   ]);
 
   return {
     configured: true,
-    listing: { ...listing, safety: safety ?? null },
+    listing: {
+      ...listing,
+      vendor: (vendor ?? undefined) as PublicVendor | undefined,
+      safety: safety ?? null,
+    },
     reviews: reviews ?? [],
     blockedDates: blockedDates ?? [],
   };

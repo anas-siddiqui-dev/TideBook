@@ -42,6 +42,12 @@ export async function PATCH(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const locationChanged =
+    existing.latitude !== (parsed.data.latitude ?? null) ||
+    existing.longitude !== (parsed.data.longitude ?? null) ||
+    existing.country_code !== (parsed.data.country_code ?? null) ||
+    existing.locality !== (parsed.data.locality ?? null) ||
+    existing.admin_area !== (parsed.data.admin_area ?? null);
   const { data: listing, error } = await admin
     .from("listings")
     .update({
@@ -60,6 +66,16 @@ export async function PATCH(
       cancellation_policy: parsed.data.cancellation_policy,
       meeting_point: parsed.data.meeting_point,
       is_available: parsed.data.is_available,
+      country_code: parsed.data.country_code ?? null,
+      locality: parsed.data.locality ?? null,
+      admin_area: parsed.data.admin_area ?? null,
+      latitude: parsed.data.latitude ?? null,
+      longitude: parsed.data.longitude ?? null,
+      time_zone: parsed.data.time_zone ?? null,
+      ...(locationChanged ? { location_verified: false } : {}),
+      ...(locationChanged && existing.approval_status === "approved"
+        ? { approval_status: "pending" }
+        : {}),
     })
     .eq("id", id)
     .select("*")

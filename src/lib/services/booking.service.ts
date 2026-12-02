@@ -28,7 +28,12 @@ export async function createGuidedBooking(
     return { ok: false, status: 404, error: "Listing is unavailable or not approved." };
   }
 
-  if (!listing.vendor || listing.vendor.status !== "approved") {
+  const approvedVendor = listing.vendor;
+  if (
+    !approvedVendor ||
+    !("owner_id" in approvedVendor) ||
+    approvedVendor.status !== "approved"
+  ) {
     return { ok: false, status: 400, error: "Operator is not currently approved." };
   }
 
@@ -40,12 +45,15 @@ export async function createGuidedBooking(
     };
   }
 
-  // Check operator blocked dates
+  // Check every date in the requested stay. A database trigger serializes
+  // concurrent booking inserts and remains the final overlap guard.
   const { data: blocked } = await admin
     .from("listing_availability")
     .select("id, reason")
     .eq("listing_id", listing.id)
-    .eq("blocked_date", input.trip_date)
+    .gte("blocked_date", input.trip_date)
+    .lte("blocked_date", input.end_date ?? input.trip_date)
+    .limit(1)
     .maybeSingle();
 
   if (blocked) {
@@ -120,25 +128,32 @@ export async function createGuidedBooking(
     .single();
 
   if (insertError || !created) {
+    if (insertError?.code === "23P01") {
+      return {
+        ok: false,
+        status: 409,
+        error: "The listing is already reserved for some or all of those dates.",
+      };
+    }
     return { ok: false, status: 500, error: insertError?.message || "Failed to create booking." };
   }
 
   // Notify vendor & customer
   await Promise.all([
     dispatchNotification({
-      recipientId: listing.vendor.owner_id,
+      recipientId: approvedVendor.owner_id,
       type: "vendor_alert",
       title: `New ${input.request_type === "enquiry" ? "Enquiry" : "Booking Request"} (${created.reference_code})`,
       body: `${customerName || customerEmail} requested "${listing.title}" for ${input.trip_date} (${input.guest_count} guests). Sea Gate: ${safetyGrade}.`,
       actionUrl: "/vendor/bookings",
       sendEmail: true,
-      recipientEmail: listing.vendor.contact_email,
+      recipientEmail: approvedVendor.contact_email,
     }),
     dispatchNotification({
       recipientId: customerId,
       type: "booking_update",
       title: `Request ${created.reference_code} awaiting operator approval`,
-      body: `Your request for "${listing.title}" on ${input.trip_date} has been sent to ${listing.vendor.business_name}.`,
+      body: `Your request for "${listing.title}" on ${input.trip_date} has been sent to ${approvedVendor.business_name}.`,
       actionUrl: "/bookings",
     }),
   ]);

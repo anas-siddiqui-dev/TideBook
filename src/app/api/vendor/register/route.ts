@@ -56,6 +56,17 @@ export async function POST(request: Request) {
       license_number: parsed.data.license_number ?? null,
       base_location: parsed.data.base_location,
       destination_id: parsed.data.destination_id,
+      country_code: parsed.data.country_code ?? null,
+      locality: parsed.data.locality ?? null,
+      admin_area: parsed.data.admin_area ?? null,
+      latitude: parsed.data.latitude ?? null,
+      longitude: parsed.data.longitude ?? null,
+      service_radius_m: parsed.data.service_radius_m,
+      location_verified: false,
+      contact_email_public: parsed.data.contact_email_public,
+      contact_phone_public: parsed.data.contact_phone_public,
+      whatsapp_public: parsed.data.whatsapp_public,
+      pickup_location_public: parsed.data.pickup_location_public,
       status: initialStatus,
     })
     .select("*")
@@ -109,6 +120,9 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Supabase service role not configured" }, { status: 503 });
   }
 
+  const locationChanged =
+    auth.vendor.latitude !== (parsed.data.latitude ?? null) ||
+    auth.vendor.longitude !== (parsed.data.longitude ?? null);
   const { data: vendor, error } = await admin
     .from("vendors")
     .update({
@@ -121,6 +135,17 @@ export async function PATCH(request: Request) {
       license_number: parsed.data.license_number ?? null,
       base_location: parsed.data.base_location,
       destination_id: parsed.data.destination_id,
+      country_code: parsed.data.country_code ?? null,
+      locality: parsed.data.locality ?? null,
+      admin_area: parsed.data.admin_area ?? null,
+      latitude: parsed.data.latitude ?? null,
+      longitude: parsed.data.longitude ?? null,
+      service_radius_m: parsed.data.service_radius_m,
+      ...(locationChanged ? { location_verified: false } : {}),
+      contact_email_public: parsed.data.contact_email_public,
+      contact_phone_public: parsed.data.contact_phone_public,
+      whatsapp_public: parsed.data.whatsapp_public,
+      pickup_location_public: parsed.data.pickup_location_public,
     })
     .eq("id", auth.vendor.id)
     .eq("owner_id", auth.userId)

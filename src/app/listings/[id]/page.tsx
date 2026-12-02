@@ -69,6 +69,15 @@ export default async function ListingDetailPage({
   const safety = listing.safety;
   const safetyGrade = safety?.status ?? "UNAVAILABLE";
   const images = listing.images ?? [];
+  const publicVendor =
+    listing.vendor && "public_contact_email" in listing.vendor ? listing.vendor : null;
+  const directContactHref = publicVendor?.public_whatsapp_number
+    ? `https://wa.me/${publicVendor.public_whatsapp_number.replace(/\D/g, "")}`
+    : publicVendor?.public_contact_phone
+      ? `tel:${publicVendor.public_contact_phone}`
+      : publicVendor?.public_contact_email
+        ? `mailto:${publicVendor.public_contact_email}`
+        : null;
   const blockedDateStrings = (blockedDates as Array<{ blocked_date: string }>).map(
     (b) => b.blocked_date
   );
@@ -269,7 +278,10 @@ export default async function ListingDetailPage({
                 <span>Source: {safety?.source_name ?? "Not configured"}</span>
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3 w-3" />
-                  Updated: {formatTimestamp(safety?.observed_at || safety?.created_at)}
+                  Updated: {formatTimestamp(
+                    safety?.observed_at || safety?.created_at,
+                    listing.time_zone ?? listing.destination?.time_zone
+                  )}
                 </span>
               </div>
             </div>
@@ -329,34 +341,37 @@ export default async function ListingDetailPage({
             <h3 className="font-display text-base font-bold text-slate-950">
               Verified Local Operator
             </h3>
-            {listing.vendor && (
+            {publicVendor && (
               <div className="text-sm text-slate-700 space-y-1">
-                <p className="font-semibold text-slate-950">{listing.vendor.business_name}</p>
+                <p className="font-semibold text-slate-950">{publicVendor.business_name}</p>
                 <p className="text-xs text-slate-500">
-                  Base: {listing.vendor.base_location}
-                  {listing.vendor.license_number
-                    ? ` · License: ${listing.vendor.license_number}`
-                    : ""}
+                  {publicVendor.base_location
+                    ? `Base: ${publicVendor.base_location}`
+                    : "Exact operator location is private"}
                 </p>
-                {listing.vendor.description && (
-                  <p className="text-sm text-slate-600 pt-1">{listing.vendor.description}</p>
+                {publicVendor.description && (
+                  <p className="text-sm text-slate-600 pt-1">{publicVendor.description}</p>
                 )}
                 <div className="flex flex-wrap gap-2 pt-2">
-                  <a
-                    href={`mailto:${listing.vendor.contact_email}`}
-                    className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    Email host
-                  </a>
-                  <a
-                    href={`tel:${listing.vendor.contact_phone}`}
-                    className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                  >
-                    Call host
-                  </a>
-                  {listing.vendor.whatsapp_number && (
+                  {publicVendor.public_contact_email && (
                     <a
-                      href={`https://wa.me/${listing.vendor.whatsapp_number.replace(/\D/g, "")}`}
+                      href={`mailto:${publicVendor.public_contact_email}`}
+                      className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      Email host
+                    </a>
+                  )}
+                  {publicVendor.public_contact_phone && (
+                    <a
+                      href={`tel:${publicVendor.public_contact_phone}`}
+                      className="inline-flex h-9 items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    >
+                      Call host
+                    </a>
+                  )}
+                  {publicVendor.public_whatsapp_number && (
+                    <a
+                      href={`https://wa.me/${publicVendor.public_whatsapp_number.replace(/\D/g, "")}`}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800"
@@ -364,9 +379,18 @@ export default async function ListingDetailPage({
                       WhatsApp
                     </a>
                   )}
-                  <span className="inline-flex h-9 items-center rounded-lg bg-slate-50 px-3 text-xs text-slate-700">
-                    Pickup: {listing.vendor.pickup_location || listing.vendor.base_location}
-                  </span>
+                  {publicVendor.public_pickup_location && (
+                    <span className="inline-flex h-9 items-center rounded-lg bg-slate-50 px-3 text-xs text-slate-700">
+                      Pickup: {publicVendor.public_pickup_location}
+                    </span>
+                  )}
+                  {!publicVendor.public_contact_email &&
+                    !publicVendor.public_contact_phone &&
+                    !publicVendor.public_whatsapp_number && (
+                      <span className="text-xs text-slate-500">
+                        Direct contact details are private. Send an enquiry to the operator.
+                      </span>
+                    )}
                 </div>
               </div>
             )}
@@ -418,6 +442,7 @@ export default async function ListingDetailPage({
             blockedDates={blockedDateStrings}
             isSignedIn={Boolean(auth)}
             stripeConfigured={integrationStatus.stripeConfigured}
+            destinationTimeZone={listing.time_zone ?? listing.destination?.time_zone}
           />
         </aside>
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white px-3 pb-safe pt-3 md:hidden">
@@ -428,11 +453,11 @@ export default async function ListingDetailPage({
               </p>
               <p className="text-[11px] text-slate-500">per {listing.price_unit.replace("_", " ")}</p>
             </div>
-            {listing.vendor?.whatsapp_number && (
+            {directContactHref && (
               <a
-                href={`https://wa.me/${listing.vendor.whatsapp_number.replace(/\D/g, "")}`}
-                target="_blank"
-                rel="noreferrer"
+                href={directContactHref}
+                target={directContactHref.startsWith("https://") ? "_blank" : undefined}
+                rel={directContactHref.startsWith("https://") ? "noreferrer" : undefined}
                 className="inline-flex h-12 items-center justify-center rounded-xl border border-slate-300 px-3 text-xs font-bold text-slate-800"
               >
                 Contact

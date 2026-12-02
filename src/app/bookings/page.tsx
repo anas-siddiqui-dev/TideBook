@@ -29,15 +29,33 @@ export default async function BookingsPage() {
   }
 
   const supabase = await createSupabaseServerClient();
-  const { data } = supabase
+  const { data: bookingRows } = supabase
     ? await supabase
         .from("bookings")
-        .select(
-          "*, listing:listings(id, title, slug, category), vendor:vendors(id, business_name, contact_email, contact_phone, whatsapp_number, pickup_location, base_location)"
-        )
+        .select("*")
         .eq("customer_id", auth.userId)
         .order("created_at", { ascending: false })
     : { data: [] };
+  const vendorIds = [...new Set((bookingRows ?? []).map((booking) => booking.vendor_id))];
+  const listingIds = [...new Set((bookingRows ?? []).map((booking) => booking.listing_id))];
+  const [listingResult, vendorResult] = supabase
+    ? await Promise.all([
+        listingIds.length
+          ? supabase.from("public_listings").select("id,title,slug,category,time_zone").in("id", listingIds)
+          : Promise.resolve({ data: [] }),
+        vendorIds.length
+          ? supabase.from("public_vendors").select("*").in("id", vendorIds)
+          : Promise.resolve({ data: [] }),
+      ])
+    : [{ data: [] }, { data: [] }];
+
+  const listingMap = new Map((listingResult.data ?? []).map((listing) => [listing.id, listing]));
+  const vendorMap = new Map((vendorResult.data ?? []).map((vendor) => [vendor.id, vendor]));
+  const bookings = (bookingRows ?? []).map((booking) => ({
+    ...booking,
+    listing: listingMap.get(booking.listing_id) ?? undefined,
+    vendor: vendorMap.get(booking.vendor_id) ?? undefined,
+  }));
 
   return (
     <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
@@ -50,7 +68,7 @@ export default async function BookingsPage() {
         </p>
       </div>
 
-      <CustomerBookingsClient bookings={(data ?? []) as Booking[]} />
+      <CustomerBookingsClient bookings={bookings as Booking[]} />
     </div>
   );
 }

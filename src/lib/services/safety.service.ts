@@ -7,7 +7,7 @@ import type {
   SafetyRule,
   SafetySource,
   SafetyStatus,
-  Vendor,
+  PublicVendor,
 } from "@/types/database";
 
 export interface MarineReading {
@@ -31,7 +31,7 @@ export interface SafetyOperatorAsset {
   category: ListingCategory;
   destination_id: string;
   meeting_point: string;
-  vendor: Pick<Vendor, "business_name" | "base_location"> | null;
+  vendor: Pick<PublicVendor, "business_name" | "base_location"> | null;
 }
 
 function toFiniteNumber(value: unknown): number | null {
@@ -216,6 +216,17 @@ export async function fetchOpenMeteoReading(
   latitude: number,
   longitude: number
 ): Promise<{ reading: MarineReading | null; raw: Record<string, unknown> | null; error?: string }> {
+  if (
+    !Number.isFinite(latitude) ||
+    !Number.isFinite(longitude) ||
+    latitude < -90 ||
+    latitude > 90 ||
+    longitude < -180 ||
+    longitude > 180
+  ) {
+    return { reading: null, raw: null, error: "Destination coordinates are invalid." };
+  }
+
   try {
     const marineUrl = `https://marine-api.open-meteo.com/v1/marine?latitude=${latitude}&longitude=${longitude}&current=wave_height,swell_wave_height,sea_surface_temperature&timezone=UTC`;
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=wind_speed_10m,wind_gusts_10m&wind_speed_unit=kn&timezone=UTC`;
@@ -345,12 +356,24 @@ export async function syncAllDestinationsSafety(triggeredByUserId?: string) {
   let failedCount = 0;
   const errors: string[] = [];
 
-  const destinationReadings = await Promise.all(
-    (destinations as Destination[]).map(async (destination) => ({
-      destination,
-      ...(await fetchOpenMeteoReading(destination.latitude, destination.longitude)),
-    }))
-  );
+  const destinationReadings: Array<{
+    destination: Destination;
+    reading: MarineReading | null;
+    raw: Record<string, unknown> | null;
+    error?: string;
+  }> = [];
+  const activeDestinations = destinations as Destination[];
+  for (let index = 0; index < activeDestinations.length; index += 8) {
+    const batch = activeDestinations.slice(index, index + 8);
+    destinationReadings.push(
+      ...(await Promise.all(
+        batch.map(async (destination) => ({
+          destination,
+          ...(await fetchOpenMeteoReading(destination.latitude, destination.longitude)),
+        }))
+      ))
+    );
+  }
   const statusRows = destinationReadings.flatMap(({ destination, reading, raw, error }) => {
     if (error || !reading) {
       errors.push(`${destination.name}: ${error ?? "No reading returned by provider."}`);
@@ -452,18 +475,31 @@ export async function getSafetyOverviewData() {
       .order("created_at", { ascending: false })
       .limit(40),
     supabase
-      .from("listings")
-      .select(
-        "id, title, category, destination_id, meeting_point, vendor:vendors(business_name, base_location)"
-      )
+      .from("public_listings")
+      .select("id, title, category, destination_id, meeting_point, vendor_id")
       .eq("approval_status", "approved")
       .eq("is_available", true)
       .order("title"),
   ]);
 
-  const operatorAssets = (assetsRes.data ?? []).map((asset) => ({
-    ...asset,
-    vendor: Array.isArray(asset.vendor) ? asset.vendor[0] ?? null : asset.vendor ?? null,
+  const assetRows = assetsRes.data ?? [];
+  const vendorIds = [...new Set(assetRows.map((asset) => asset.vendor_id))];
+  const { data: publicVendors } = vendorIds.length
+    ? await supabase.from("public_vendors").select("id,business_name,base_location").in("id", vendorIds)
+    : { data: [] };
+  const vendorMap = new Map(
+    (publicVendors ?? []).map((vendor) => [
+      vendor.id,
+      { business_name: vendor.business_name, base_location: vendor.base_location },
+    ])
+  );
+  const operatorAssets = assetRows.map((asset) => ({
+    id: asset.id,
+    title: asset.title,
+    category: asset.category,
+    destination_id: asset.destination_id,
+    meeting_point: asset.meeting_point,
+    vendor: vendorMap.get(asset.vendor_id) ?? null,
   })) as SafetyOperatorAsset[];
 
   return {

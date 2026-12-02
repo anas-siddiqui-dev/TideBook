@@ -22,6 +22,23 @@ export async function GET(request: Request) {
       ? sortParam
       : "recommended"
   ) as "recommended" | "price_asc" | "price_desc" | "rating";
+  const rawCurrency = searchParams.get("currency")?.trim();
+  const currency =
+    rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : undefined;
+  const rawMaxPrice = searchParams.get("maxPrice");
+  const maxPrice =
+    rawMaxPrice && rawMaxPrice.trim() ? Number(rawMaxPrice) : undefined;
+
+  if (
+    (rawCurrency && !currency) ||
+    (maxPrice !== undefined &&
+      (!Number.isFinite(maxPrice) || maxPrice < 0 || !currency))
+  ) {
+    return NextResponse.json(
+      { error: "Maximum price requires a valid three-letter currency code." },
+      { status: 400 }
+    );
+  }
 
   const result = await searchListings({
     query: searchParams.get("q") ?? undefined,
@@ -29,11 +46,12 @@ export async function GET(request: Request) {
     category,
     safety,
     guests: searchParams.get("guests") ? Number(searchParams.get("guests")) : undefined,
-    maxPrice: searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined,
+    maxPrice,
+    currency,
     sort,
     page: searchParams.get("page") ? Number(searchParams.get("page")) : 1,
     pageSize: 9,
   });
 
-  return NextResponse.json(result);
+  return NextResponse.json(result, { status: result.error ? 503 : 200 });
 }

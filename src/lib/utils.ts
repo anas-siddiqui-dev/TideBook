@@ -6,15 +6,19 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function formatCurrency(amount: number, currency = "USD"): string {
+export function formatCurrency(
+  amount: number,
+  currency = "USD",
+  locale = "en"
+): string {
   try {
-    return new Intl.NumberFormat("en-US", {
+    return new Intl.NumberFormat(locale, {
       style: "currency",
       currency,
       maximumFractionDigits: 0,
     }).format(amount);
   } catch {
-    return `$${Math.round(amount)}`;
+    return `${currency.toUpperCase()} ${Math.round(amount)}`;
   }
 }
 
@@ -66,17 +70,54 @@ export function formatPriceUnit(unit: "hour" | "half_day" | "day"): string {
   }
 }
 
-export function formatTimestamp(iso: string | null | undefined): string {
+export function formatTimestamp(
+  iso: string | null | undefined,
+  timeZone?: string | null,
+  locale = "en"
+): string {
   if (!iso) return "Not yet verified";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Unknown";
-  return new Intl.DateTimeFormat("en-US", {
+  const options: Intl.DateTimeFormatOptions = {
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
     timeZoneName: "short",
-  }).format(date);
+    ...(timeZone ? { timeZone } : {}),
+  };
+  try {
+    return new Intl.DateTimeFormat(locale, options).format(date);
+  } catch {
+    return new Intl.DateTimeFormat(locale, {
+      ...options,
+      timeZone: "UTC",
+    }).format(date);
+  }
+}
+
+export function getCalendarDateInTimeZone(
+  timeZone?: string | null,
+  date = new Date()
+): string {
+  const options: Intl.DateTimeFormatOptions = {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    ...(timeZone ? { timeZone } : {}),
+  };
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", options).formatToParts(date);
+    const part = (type: Intl.DateTimeFormatPartTypes) =>
+      parts.find((item) => item.type === type)?.value ?? "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  }
 }
 
 export function getSafetyBadgeMeta(status: SafetyGrade) {

@@ -10,6 +10,20 @@ export const vendorRegistrationSchema = z.object({
   license_number: z.string().trim().max(80).nullable().optional(),
   base_location: z.string().trim().min(3, "Base marina or beach is required").max(160),
   destination_id: z.string().uuid("Select your primary coastal destination"),
-});
+  country_code: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Use a two-letter country code").nullable().optional(),
+  locality: z.string().trim().max(120).nullable().optional(),
+  admin_area: z.string().trim().max(120).nullable().optional(),
+  latitude: z.number().finite().min(-90).max(90).nullable().optional(),
+  longitude: z.number().finite().min(-180).max(180).nullable().optional(),
+  service_radius_m: z.number().int().min(1000).max(500000).default(25000),
+  contact_email_public: z.boolean().default(false),
+  contact_phone_public: z.boolean().default(false),
+  whatsapp_public: z.boolean().default(false),
+  pickup_location_public: z.boolean().default(false),
+}).refine(
+  (value) => (value.latitude == null) === (value.longitude == null),
+  { message: "Enter both location coordinates or leave both blank", path: ["latitude"] }
+);
 
 export type VendorRegistrationInput = z.infer<typeof vendorRegistrationSchema>;
+export type VendorRegistrationFormInput = z.input<typeof vendorRegistrationSchema>;

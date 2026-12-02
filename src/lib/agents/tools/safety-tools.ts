@@ -4,7 +4,11 @@
 // Fetches verified data only — never fabricates marine readings.
 // ============================================================================
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { fetchOpenMeteoReading } from "@/lib/services/safety.service";
+import {
+  evaluateSeaConditions,
+  fetchOpenMeteoReading,
+} from "@/lib/services/safety.service";
+import type { ListingCategory } from "@/types/database";
 
 export const safetyAgentToolDeclarations = [
   {
@@ -22,7 +26,7 @@ export const safetyAgentToolDeclarations = [
             },
             category: {
               type: "string" as const,
-              enum: ["boat", "beach_hut", "jet_ski"],
+              enum: ["boat", "beach_hut", "jet_ski", "coastal_gear"],
             },
           },
           required: ["destination_id", "category"],
@@ -31,24 +35,21 @@ export const safetyAgentToolDeclarations = [
       {
         name: "fetch_live_marine_conditions",
         description:
-          "Fetch live marine weather directly from the Open-Meteo Marine API for a destination's GPS coordinates. Returns real wind speed, wave height, swell height, and water temperature. Data is marked as LIVE and timestamped. Only call when destination coordinates are known.",
+          "Fetch live marine weather for an active TideBook destination using only its database-verified coordinates, then evaluate the reading against the selected category's safety thresholds. Missing or stale measurements remain UNAVAILABLE.",
         parameters: {
           type: "object" as const,
           properties: {
-            latitude: {
-              type: "number" as const,
-              description: "Decimal latitude of the destination",
-            },
-            longitude: {
-              type: "number" as const,
-              description: "Decimal longitude of the destination",
-            },
-            destination_name: {
+            destination_id: {
               type: "string" as const,
-              description: "Human-readable destination name for context",
+              description: "UUID of an active TideBook destination",
+            },
+            category: {
+              type: "string" as const,
+              enum: ["boat", "beach_hut", "jet_ski", "coastal_gear"],
+              description: "Activity category whose safety thresholds should be applied",
             },
           },
-          required: ["latitude", "longitude"],
+          required: ["destination_id", "category"],
         },
       },
       {
@@ -60,7 +61,7 @@ export const safetyAgentToolDeclarations = [
           properties: {
             category: {
               type: "string" as const,
-              enum: ["boat", "beach_hut", "jet_ski", "all"],
+              enum: ["boat", "beach_hut", "jet_ski", "coastal_gear", "all"],
               description: "Activity category",
             },
           },
@@ -89,7 +90,7 @@ export const safetyAgentToolDeclarations = [
             },
             category: {
               type: "string" as const,
-              enum: ["boat", "beach_hut", "jet_ski"],
+              enum: ["boat", "beach_hut", "jet_ski", "coastal_gear"],
             },
             limit: {
               type: "number" as const,
@@ -135,31 +136,78 @@ export async function runSafetyTool(
       }
 
       case "fetch_live_marine_conditions": {
-        const lat = Number(args.latitude);
-        const lng = Number(args.longitude);
-        if (isNaN(lat) || isNaN(lng)) {
-          return { result: null, error: "Invalid coordinates" };
+        const destinationId = String(args.destination_id ?? "");
+        const category = String(args.category ?? "") as ListingCategory;
+        if (
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(destinationId) ||
+          !["boat", "beach_hut", "jet_ski", "coastal_gear"].includes(category)
+        ) {
+          return { result: null, error: "Select an active destination and supported category." };
         }
 
-        const weather = await fetchOpenMeteoReading(lat, lng);
+        const [{ data: destination, error: destinationError }, { data: rules, error: rulesError }] =
+          await Promise.all([
+            admin
+              .from("destinations")
+              .select("id,name,region,country,country_code,latitude,longitude,time_zone")
+              .eq("id", destinationId)
+              .eq("is_active", true)
+              .maybeSingle(),
+            admin
+              .from("safety_rules")
+              .select("*")
+              .eq("is_active", true)
+              .in("category", [category, "all"]),
+          ]);
+        if (destinationError || rulesError) {
+          return { result: null, error: "Could not load verified destination safety settings." };
+        }
+        if (!destination) {
+          return { result: null, error: "Active destination not found." };
+        }
+        const rule = rules?.find((item) => item.category === category) ?? rules?.find((item) => item.category === "all");
+        if (!rule) {
+          return {
+            result: {
+              status: "UNAVAILABLE",
+              explanation: "No active safety rule is configured for this activity.",
+              is_live_verified: false,
+              destination,
+            },
+          };
+        }
+
+        const weather = await fetchOpenMeteoReading(
+          Number(destination.latitude),
+          Number(destination.longitude)
+        );
         if (!weather.reading) {
           return {
             result: {
-              status: "API_ERROR",
-              message: weather.error ?? "Open-Meteo Marine API did not return data. Conditions unverified.",
-              is_live: false,
+              status: "UNAVAILABLE",
+              explanation: weather.error ?? "Open-Meteo did not return a usable reading.",
+              is_live_verified: false,
+              destination: {
+                id: destination.id,
+                name: destination.name,
+                region: destination.region,
+                country: destination.country,
+              },
             },
           };
         }
         const reading = weather.reading;
+        const evaluation = evaluateSeaConditions(reading, rule, category);
 
         return {
           result: {
-            is_live: true,
+            status: evaluation.status,
+            explanation: evaluation.explanation,
+            warnings: evaluation.warnings,
+            recommended_action: evaluation.recommendedAction,
+            is_live_verified: evaluation.status !== "UNAVAILABLE",
             source: "Open-Meteo Marine API (open-meteo.com)",
-            destination_name: args.destination_name ?? "Unknown",
-            latitude: lat,
-            longitude: lng,
+            destination,
             wind_knots: reading.windKnots,
             wave_meters: reading.waveMeters,
             swell_meters: reading.swellMeters,
@@ -183,7 +231,7 @@ export async function runSafetyTool(
       case "get_all_destinations": {
         const { data, error } = await admin
           .from("destinations")
-          .select("id, name, region, country, latitude, longitude, is_featured")
+          .select("id, name, region, country, country_code, locality, admin_area, time_zone, default_currency, latitude, longitude, is_featured")
           .eq("is_active", true)
           .order("name");
 
@@ -192,7 +240,10 @@ export async function runSafetyTool(
       }
 
       case "get_safety_history": {
-        const limit = Math.min(20, Number(args.limit ?? 5));
+        const requestedLimit = Number(args.limit ?? 5);
+        const limit = Number.isFinite(requestedLimit)
+          ? Math.max(1, Math.min(20, Math.floor(requestedLimit)))
+          : 5;
         const { data, error } = await admin
           .from("safety_statuses")
           .select("status, explanation, wind_knots, wave_meters, swell_meters, source_name, is_live_verified, created_at")

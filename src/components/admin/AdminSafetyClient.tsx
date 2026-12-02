@@ -44,6 +44,10 @@ export function AdminSafetyClient({
   const [newDestName, setNewDestName] = useState("");
   const [newDestRegion, setNewDestRegion] = useState("");
   const [newDestCountry, setNewDestCountry] = useState("");
+  const [newDestCountryCode, setNewDestCountryCode] = useState("");
+  const [newDestLocality, setNewDestLocality] = useState("");
+  const [newDestTimeZone, setNewDestTimeZone] = useState("");
+  const [newDestCurrency, setNewDestCurrency] = useState("");
   const [newDestLat, setNewDestLat] = useState("");
   const [newDestLng, setNewDestLng] = useState("");
   const [newDestDesc, setNewDestDesc] = useState("");
@@ -122,6 +126,11 @@ export function AdminSafetyClient({
         name: newDestName,
         region: newDestRegion,
         country: newDestCountry,
+        country_code: newDestCountryCode || null,
+        locality: newDestLocality || null,
+        admin_area: newDestRegion || null,
+        time_zone: newDestTimeZone || null,
+        default_currency: newDestCurrency || null,
         latitude: Number(newDestLat),
         longitude: Number(newDestLng),
         description: newDestDesc,
@@ -135,6 +144,14 @@ export function AdminSafetyClient({
     }
     notify(`Added destination "${data.destination.name}"`, "success");
     setNewDestName("");
+    setNewDestRegion("");
+    setNewDestCountry("");
+    setNewDestCountryCode("");
+    setNewDestLocality("");
+    setNewDestTimeZone("");
+    setNewDestCurrency("");
+    setNewDestLat("");
+    setNewDestLng("");
     setNewDestDesc("");
     router.refresh();
   };
@@ -291,6 +308,40 @@ export function AdminSafetyClient({
               onChange={(e) => setNewDestCountry(e.target.value)}
               placeholder="Country"
               className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+            />
+            <input
+              type="text"
+              value={newDestCountryCode}
+              onChange={(e) => setNewDestCountryCode(e.target.value.toUpperCase())}
+              placeholder="Country code (e.g. PT)"
+              maxLength={2}
+              aria-label="Destination ISO country code"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs uppercase"
+            />
+            <input
+              type="text"
+              value={newDestLocality}
+              onChange={(e) => setNewDestLocality(e.target.value)}
+              placeholder="Locality (optional)"
+              aria-label="Destination locality"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+            />
+            <input
+              type="text"
+              value={newDestTimeZone}
+              onChange={(e) => setNewDestTimeZone(e.target.value)}
+              placeholder="IANA time zone (e.g. Europe/Lisbon)"
+              aria-label="Destination IANA time zone"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+            />
+            <input
+              type="text"
+              value={newDestCurrency}
+              onChange={(e) => setNewDestCurrency(e.target.value.toUpperCase())}
+              placeholder="Currency (e.g. EUR)"
+              maxLength={3}
+              aria-label="Destination ISO currency code"
+              className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs uppercase"
             />
             <input
               type="number"

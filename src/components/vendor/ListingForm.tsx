@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Upload, Trash2, CalendarOff, Save } from "lucide-react";
 import { useToast } from "@/components/ui/ToastProvider";
+import { ClientLocationMap } from "@/components/location/ClientLocationMap";
 import type { Destination, Listing, ListingImage } from "@/types/database";
 
 interface ListingFormProps {
@@ -25,6 +26,22 @@ export function ListingForm({
   const [destinationId, setDestinationId] = useState(
     initialListing?.destination_id ?? destinations[0]?.id ?? ""
   );
+  const initialDestination = destinations.find(
+    (destination) => destination.id === (initialListing?.destination_id ?? destinations[0]?.id)
+  );
+  const [currency, setCurrency] = useState(
+    initialListing?.currency ?? initialDestination?.default_currency ?? ""
+  );
+  const [countryCode, setCountryCode] = useState(
+    initialListing?.country_code ?? initialDestination?.country_code ?? ""
+  );
+  const [locality, setLocality] = useState(initialListing?.locality ?? "");
+  const [adminArea, setAdminArea] = useState(initialListing?.admin_area ?? "");
+  const [timeZone, setTimeZone] = useState(
+    initialListing?.time_zone ?? initialDestination?.time_zone ?? ""
+  );
+  const [latitude, setLatitude] = useState<number | null>(initialListing?.latitude ?? null);
+  const [longitude, setLongitude] = useState<number | null>(initialListing?.longitude ?? null);
   const [summary, setSummary] = useState(initialListing?.summary ?? "");
   const [description, setDescription] = useState(initialListing?.description ?? "");
   const [priceAmount, setPriceAmount] = useState(String(initialListing?.price_amount ?? 180));
@@ -64,7 +81,7 @@ export function ListingForm({
         description,
         price_amount: Number(priceAmount),
         price_unit: priceUnit,
-        currency: "USD",
+        currency: currency.trim().toUpperCase(),
         capacity: Number(capacity),
         min_experience_level: minExp,
         amenities: amenitiesText
@@ -78,6 +95,12 @@ export function ListingForm({
         cancellation_policy: cancellationPolicy,
         meeting_point: meetingPoint,
         is_available: isAvailable,
+        country_code: countryCode.trim().toUpperCase() || null,
+        locality: locality.trim() || null,
+        admin_area: adminArea.trim() || null,
+        latitude,
+        longitude,
+        time_zone: timeZone.trim() || null,
       };
 
       const url = initialListing
@@ -218,7 +241,17 @@ export function ListingForm({
             <label className="block text-xs font-semibold text-slate-700 mb-1">Destination</label>
             <select
               value={destinationId}
-              onChange={(e) => setDestinationId(e.target.value)}
+              onChange={(e) => {
+                const nextDestination = destinations.find((destination) => destination.id === e.target.value);
+                setDestinationId(e.target.value);
+                setCountryCode(nextDestination?.country_code ?? "");
+                setTimeZone(nextDestination?.time_zone ?? "");
+                setCurrency(nextDestination?.default_currency ?? "");
+                setLocality(nextDestination?.locality ?? "");
+                setAdminArea(nextDestination?.admin_area ?? "");
+                setLatitude(null);
+                setLongitude(null);
+              }}
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
             >
               {destinations.map((d) => (
@@ -230,7 +263,7 @@ export function ListingForm({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Price (USD)</label>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Price amount</label>
             <input
               type="number"
               min={1}
@@ -239,6 +272,25 @@ export function ListingForm({
               required
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Local currency (ISO 4217)
+            </label>
+            <input
+              type="text"
+              maxLength={3}
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+              placeholder="USD"
+              required
+              aria-label="Listing currency"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm uppercase"
+            />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Prices stay in this currency; no exchange conversion is implied.
+            </p>
           </div>
 
           <div>
@@ -294,6 +346,80 @@ export function ListingForm({
               placeholder="e.g. Slip B-12, Key Biscayne Harbor"
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">City / Locality</label>
+            <input
+              type="text"
+              value={locality}
+              onChange={(e) => setLocality(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">State / Region</label>
+            <input
+              type="text"
+              value={adminArea}
+              onChange={(e) => setAdminArea(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">Country ISO Code</label>
+            <input
+              type="text"
+              maxLength={2}
+              value={countryCode}
+              onChange={(e) => setCountryCode(e.target.value.toUpperCase())}
+              placeholder="US"
+              required
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm uppercase"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Local time zone (IANA)
+            </label>
+            <input
+              type="text"
+              value={timeZone}
+              onChange={(e) => setTimeZone(e.target.value)}
+              placeholder="America/New_York"
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
+            />
+          </div>
+
+          <div className="sm:col-span-2 space-y-2">
+            <label className="block text-xs font-semibold text-slate-700">
+              Precise listing location
+            </label>
+            <ClientLocationMap
+              latitude={
+                latitude ??
+                destinations.find((destination) => destination.id === destinationId)?.latitude ??
+                0
+              }
+              longitude={
+                longitude ??
+                destinations.find((destination) => destination.id === destinationId)?.longitude ??
+                0
+              }
+              label="Select listing location"
+              onChange={(nextLatitude, nextLongitude) => {
+                setLatitude(Number(nextLatitude.toFixed(6)));
+                setLongitude(Number(nextLongitude.toFixed(6)));
+              }}
+            />
+            <p className="text-xs text-slate-500">
+              {latitude != null && longitude != null
+                ? `Selected: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`
+                : "Choose the actual dock, launch point, or property entrance. Coordinates are not public until reviewed."}
+            </p>
           </div>
 
           <div className="sm:col-span-2">

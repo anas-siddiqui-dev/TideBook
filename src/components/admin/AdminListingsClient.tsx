@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useToast } from "@/components/ui/ToastProvider";
+import { ClientLocationMap } from "@/components/location/ClientLocationMap";
 import { formatCategorySingular, formatCurrency } from "@/lib/utils";
 import type { ApprovalStatus, Listing } from "@/types/database";
 
@@ -11,6 +12,7 @@ export function AdminListingsClient({ listings }: { listings: Listing[] }) {
   const { notify } = useToast();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [reasonMap, setReasonMap] = useState<Record<string, string>>({});
+  const [verifiedLocations, setVerifiedLocations] = useState<Record<string, boolean>>({});
 
   const moderate = async (id: string, approval_status: ApprovalStatus) => {
     setBusyId(id);
@@ -21,6 +23,7 @@ export function AdminListingsClient({ listings }: { listings: Listing[] }) {
         body: JSON.stringify({
           approval_status,
           rejection_reason: reasonMap[id]?.trim() || undefined,
+          location_verified: verifiedLocations[id] ?? false,
         }),
       });
       const data = await res.json();
@@ -63,6 +66,36 @@ export function AdminListingsClient({ listings }: { listings: Listing[] }) {
             Operator: {l.vendor?.business_name} · {l.destination?.name} ·{" "}
             {formatCurrency(Number(l.price_amount), l.currency)}
           </p>
+
+          {l.latitude != null && l.longitude != null ? (
+            <div className="space-y-2">
+              <ClientLocationMap
+                latitude={l.latitude}
+                longitude={l.longitude}
+                label={`Review ${l.title} map location`}
+                height={180}
+                onChange={() => undefined}
+              />
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={verifiedLocations[l.id] ?? l.location_verified ?? false}
+                  onChange={(event) =>
+                    setVerifiedLocations((previous) => ({
+                      ...previous,
+                      [l.id]: event.target.checked,
+                    }))
+                  }
+                  className="h-4 w-4 rounded border-slate-300"
+                />
+                I reviewed this precise location on the map
+              </label>
+            </div>
+          ) : (
+            <p className="text-xs text-amber-800">
+              No precise coordinates. This listing will not appear in radius-based search.
+            </p>
+          )}
 
           <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-100">
             <input

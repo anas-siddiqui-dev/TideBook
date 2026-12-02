@@ -24,10 +24,9 @@ export async function POST(request: Request) {
   }
 
   const { data: listing } = await admin
-    .from("listings")
+    .from("public_listings")
     .select("id, title")
     .eq("id", listingId)
-    .eq("approval_status", "approved")
     .eq("is_available", true)
     .maybeSingle();
 

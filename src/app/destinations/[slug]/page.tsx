@@ -105,7 +105,11 @@ export default async function DestinationPage({
           </Link>
         </div>
 
-        {listingsResult.items.length > 0 ? (
+        {listingsResult.error ? (
+          <p role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            {listingsResult.error}
+          </p>
+        ) : listingsResult.items.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {listingsResult.items.map((item) => (
               <ListingCard key={item.id} listing={item} />
