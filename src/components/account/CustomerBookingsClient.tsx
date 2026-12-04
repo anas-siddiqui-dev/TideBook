@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { Calendar, XCircle } from "lucide-react";
 import { SafetyBadge } from "@/components/ui/SafetyBadge";
 import { useToast } from "@/components/ui/ToastProvider";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatTimestamp } from "@/lib/utils";
 import type { Booking } from "@/types/database";
 
 export function CustomerBookingsClient({ bookings }: { bookings: Booking[] }) {
@@ -91,6 +91,27 @@ export function CustomerBookingsClient({ bookings }: { bookings: Booking[] }) {
                 <p className="text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-1.5">
                   Operator note: {b.vendor_response_notes}
                 </p>
+              )}
+
+              {b.status_history && b.status_history.length > 0 && (
+                <details className="pt-1">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                    Status history ({b.status_history.length})
+                  </summary>
+                  <ol className="mt-2 space-y-2 border-l border-slate-200 pl-3">
+                    {b.status_history.map((event) => (
+                      <li key={event.id} className="text-xs text-slate-600">
+                        <strong className="capitalize text-slate-800">
+                          {event.previous_status
+                            ? `${event.previous_status.replace("_", " ")} → ${event.status.replace("_", " ")}`
+                            : event.status.replace("_", " ")}
+                        </strong>
+                        <span className="ml-2">{formatTimestamp(event.created_at)}</span>
+                        {event.note && <p className="mt-0.5">{event.note}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
 
               {(b.status === "approved" || b.status === "completed") && b.vendor && (

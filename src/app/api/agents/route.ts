@@ -8,12 +8,12 @@ import { agentRequestSchema } from "@/lib/validators/agent";
 import { AGENT_MODEL } from "@/lib/agents/gemini-client";
 import {
   travelPlannerToolDeclarations,
-  runTravelPlannerTool,
 } from "@/lib/agents/tools/travel-planner-tools";
+import { runTravelPlannerTool } from "@/lib/agents/tools/local-travel-planner-tools";
 import {
   safetyAgentToolDeclarations,
-  runSafetyTool,
 } from "@/lib/agents/tools/safety-tools";
+import { runSafetyTool } from "@/lib/agents/tools/local-safety-tools";
 import {
   bookingAgentToolDeclarations,
   runBookingTool,
@@ -32,6 +32,7 @@ import {
   type AgentToolDeclaration,
   type AgentToolResult,
 } from "@/lib/agents/openrouter-client";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 
 type AgentType = "travel_planner" | "safety_intelligence" | "booking_assistant";
 
@@ -278,6 +279,13 @@ async function handlePost(request: Request) {
   const { agentType, message, pendingActionId } = validation.data;
   const confirmationGranted = validation.data.confirmationGranted === true;
   const auth = await getCurrentAuthContext();
+  const localArea = getCustomerSearchArea(request.headers);
+  if (!localArea) {
+    return NextResponse.json(
+      { error: "Set your current local area before using TideBook agents. Worldwide marketplace results are disabled." },
+      { status: 428 }
+    );
+  }
   if (agentType === "booking_assistant" && !auth) {
     return NextResponse.json(
       { error: "Sign in before using the Booking Assistant" },
@@ -309,10 +317,10 @@ async function handlePost(request: Request) {
       const result = await runTravelPlannerTool("search_destinations", {
         query: message,
         featured_only: false,
-      });
+      }, localArea);
       fallback = result.result;
     } else if (agentType === "safety_intelligence") {
-      const result = await runSafetyTool("get_all_destinations", {});
+      const result = await runSafetyTool("get_all_destinations", {}, localArea);
       fallback = {
         status: "UNAVAILABLE",
         explanation:
@@ -332,6 +340,7 @@ async function handlePost(request: Request) {
           userName: auth?.profile.full_name ?? "",
           confirmationGranted: false,
           pendingActionId: undefined,
+          localArea,
         }
       );
     }
@@ -435,14 +444,14 @@ async function handlePost(request: Request) {
 
         try {
           if (agentType === "travel_planner") {
-            const result = await runTravelPlannerTool(call.name, call.args);
+            const result = await runTravelPlannerTool(call.name, call.args, localArea);
             output = result.error ? { error: result.error } : result.result;
             if (result.error) {
               success = false;
               errorMessage = result.error;
             }
           } else if (agentType === "safety_intelligence") {
-            const result = await runSafetyTool(call.name, call.args);
+            const result = await runSafetyTool(call.name, call.args, localArea);
             output = result.error ? { error: result.error } : result.result;
             if (result.error) {
               success = false;
@@ -455,6 +464,7 @@ async function handlePost(request: Request) {
               userName: auth?.profile.full_name ?? "",
               confirmationGranted,
               pendingActionId,
+              localArea,
             });
             output = result.error ? { error: result.error } : result.result;
             if (result.error) {
@@ -491,7 +501,7 @@ async function handlePost(request: Request) {
   } catch (error) {
     const messageText = error instanceof Error ? error.message : "Agent execution failed";
     const errorType = error instanceof Error ? error.name : "UnknownError";
-    console.error("Agent provider request failed", { errorType });
+    console.error("Agent provider request failed", { errorType, message: messageText });
     if (sessionId) await finalizeSession(sessionId, "error", messageText);
     return NextResponse.json(
       { error: "The agent could not complete this request." },

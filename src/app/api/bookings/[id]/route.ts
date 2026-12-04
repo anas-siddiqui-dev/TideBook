@@ -47,7 +47,7 @@ export async function PATCH(
     if (!isOwnerCustomer && !isAdmin) {
       return NextResponse.json({ error: "Only the customer or admin can cancel" }, { status: 403 });
     }
-    if (booking.status === "cancelled" || booking.status === "completed") {
+    if (booking.status !== "pending_approval" && booking.status !== "approved") {
       return NextResponse.json({ error: "Booking cannot be cancelled in its current state" }, { status: 400 });
     }
 
@@ -59,10 +59,16 @@ export async function PATCH(
         cancellation_reason: parsed.data.notes || "Cancelled by customer",
       })
       .eq("id", id)
+      .eq("status", booking.status)
       .select("*")
-      .single();
+      .maybeSingle();
 
-    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error || !updated) {
+      return NextResponse.json(
+        { error: error?.message ?? "Booking status changed. Refresh and try again." },
+        { status: 409 }
+      );
+    }
 
     if (booking.vendor?.owner_id) {
       await dispatchNotification({
@@ -85,6 +91,16 @@ export async function PATCH(
     );
   }
 
+  if (
+    (action === "approve" || action === "decline") &&
+    booking.status !== "pending_approval"
+  ) {
+    return NextResponse.json({ error: "Only pending requests can be approved or declined." }, { status: 409 });
+  }
+  if (action === "complete" && booking.status !== "approved") {
+    return NextResponse.json({ error: "Only approved bookings can be completed." }, { status: 409 });
+  }
+
   const nextStatus =
     action === "approve"
       ? "approved"
@@ -101,19 +117,36 @@ export async function PATCH(
       reviewed_at: new Date().toISOString(),
     })
     .eq("id", id)
+    .eq("status", booking.status)
     .select("*")
-    .single();
+    .maybeSingle();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  if (error || !updated) {
+    return NextResponse.json(
+      { error: error?.message ?? "Booking status changed. Refresh and try again." },
+      { status: 409 }
+    );
+  }
 
+  const { data: customerProfile } =
+    nextStatus === "approved"
+      ? await admin.from("profiles").select("email").eq("id", booking.customer_id).maybeSingle()
+      : { data: null };
   await dispatchNotification({
     recipientId: booking.customer_id,
     type: "booking_update",
-    title: `Booking ${booking.reference_code} ${nextStatus}`,
-    body: `Operator ${nextStatus} your request for "${booking.listing?.title ?? "trip"}" on ${booking.trip_date}.${
+    title:
+      nextStatus === "approved"
+        ? `Booking confirmed: ${booking.reference_code}`
+        : `Booking ${booking.reference_code} ${nextStatus}`,
+    body: `${
+      nextStatus === "approved" ? "The operator confirmed" : `The operator ${nextStatus}`
+    } your request for "${booking.listing?.title ?? "trip"}" on ${booking.trip_date}.${
       parsed.data.notes ? ` Note: ${parsed.data.notes}` : ""
     }`,
     actionUrl: "/bookings",
+    sendEmail: nextStatus === "approved",
+    recipientEmail: customerProfile?.email ?? undefined,
   });
 
   if (isAdmin) {

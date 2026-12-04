@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, XCircle, Flag } from "lucide-react";
 import { SafetyBadge } from "@/components/ui/SafetyBadge";
 import { useToast } from "@/components/ui/ToastProvider";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatTimestamp } from "@/lib/utils";
 import type { Booking } from "@/types/database";
 
 export function VendorBookingsClient({ bookings }: { bookings: Booking[] }) {
@@ -71,15 +71,40 @@ export function VendorBookingsClient({ bookings }: { bookings: Booking[] }) {
                 {b.listing?.title || "Listing"}
               </h3>
               <p className="text-xs text-slate-600">
-                Traveler: <strong>{b.customer?.full_name || b.customer?.email}</strong> (
+                Traveler: <strong>{b.customer?.full_name || b.customer?.email}</strong>
+                {b.customer?.phone ? ` · ${b.customer.phone}` : ""} (
                 {b.customer?.experience_level || "beginner"}) · Trip Date:{" "}
-                <strong>{b.trip_date}</strong> · {b.guest_count} guests ·{" "}
+                <strong>
+                  {b.trip_date}
+                  {b.end_date && b.end_date !== b.trip_date ? ` → ${b.end_date}` : ""}
+                </strong>{" "}
+                · {b.guest_count} guests ·{" "}
                 {formatCurrency(Number(b.total_amount), b.currency)}
               </p>
               {b.customer_notes && (
-                <p className="text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-2 mt-1">
+                <p className="text-xs text-slate-700 bg-slate-50 rounded-lg px-3 py-2 mt-1 whitespace-pre-line">
                   Traveler note: {b.customer_notes}
                 </p>
+              )}
+              {b.status_history && b.status_history.length > 0 && (
+                <details className="pt-1">
+                  <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                    Status history ({b.status_history.length})
+                  </summary>
+                  <ol className="mt-2 space-y-1.5 border-l border-slate-200 pl-3">
+                    {b.status_history.map((event) => (
+                      <li key={event.id} className="text-xs text-slate-600">
+                        <strong className="capitalize text-slate-800">
+                          {event.previous_status
+                            ? `${event.previous_status.replace("_", " ")} → ${event.status.replace("_", " ")}`
+                            : event.status.replace("_", " ")}
+                        </strong>
+                        <span className="ml-2">{formatTimestamp(event.created_at)}</span>
+                        {event.note && <p className="mt-0.5">{event.note}</p>}
+                      </li>
+                    ))}
+                  </ol>
+                </details>
               )}
             </div>
           </div>

@@ -34,12 +34,12 @@ export function SiteFooter() {
                 </Link>
               </li>
               <li>
-                <Link href="/saved" className="hover:text-white transition-colors">
+                <Link href="/saved" prefetch={false} className="hover:text-white transition-colors">
                   Saved Trips
                 </Link>
               </li>
               <li>
-                <Link href="/bookings" className="hover:text-white transition-colors">
+                <Link href="/bookings" prefetch={false} className="hover:text-white transition-colors">
                   Bookings & Enquiries
                 </Link>
               </li>
@@ -52,12 +52,12 @@ export function SiteFooter() {
             </h3>
             <ul className="space-y-2.5 text-sm">
               <li>
-                <Link href="/vendor/register" className="hover:text-white transition-colors">
+                <Link href="/vendor/register" prefetch={false} className="hover:text-white transition-colors">
                   Become a TideBook Operator
                 </Link>
               </li>
               <li>
-                <Link href="/vendor" className="hover:text-white transition-colors">
+                <Link href="/vendor" prefetch={false} className="hover:text-white transition-colors">
                   Operator Dashboard
                 </Link>
               </li>

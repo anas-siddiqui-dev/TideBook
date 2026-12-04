@@ -1,12 +1,15 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 import { Heart } from "lucide-react";
 import { getCurrentAuthContext } from "@/lib/services/auth.service";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { getIntegrationStatus } from "@/lib/env";
 import { SetupBanner } from "@/components/ui/SetupBanner";
 import { ListingCard } from "@/components/listings/ListingCard";
-import type { Listing, SafetyStatus } from "@/types/database";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
+import { searchListings } from "@/lib/services/matching.service";
+import type { Listing } from "@/types/database";
 
 export const dynamic = "force-dynamic";
 
@@ -31,31 +34,25 @@ export default async function SavedPage() {
   }
 
   const supabase = await createSupabaseServerClient();
-  const [{ data: savedRows }, { data: safetyRows }] = supabase
+  const [savedRowsResult] = supabase
     ? await Promise.all([
         supabase
           .from("saved_items")
-          .select(
-            "id, listing:listings(*, destination:destinations(*), vendor:vendors(*), images:listing_images(*))"
-          )
+          .select("id, listing_id")
           .eq("user_id", auth.userId)
           .order("created_at", { ascending: false }),
-        supabase.from("current_safety_statuses").select("*"),
       ])
-    : [{ data: [] }, { data: [] }];
-
-  const safetyMap = new Map<string, SafetyStatus>();
-  for (const s of (safetyRows ?? []) as SafetyStatus[]) {
-    safetyMap.set(`${s.destination_id}:${s.category}`, s);
-  }
-
-  const listings = (savedRows ?? [])
-    .map((r) => r.listing as unknown as Listing | null)
-    .filter((l): l is Listing => Boolean(l))
-    .map((l) => ({
-      ...l,
-      safety: safetyMap.get(`${l.destination_id}:${l.category}`) ?? null,
-    }));
+    : [{ data: [] }];
+  const savedRows = savedRowsResult.data;
+  const localArea = getCustomerSearchArea(await headers());
+  const localResults = localArea
+    ? await Promise.all(
+        (savedRows ?? []).map((row) =>
+          searchListings({ localArea, listingId: row.listing_id, pageSize: 1 })
+        )
+      )
+    : [];
+  const listings = localResults.flatMap((result) => result.items) as Listing[];
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-24 space-y-6">
@@ -75,8 +72,14 @@ export default async function SavedPage() {
       ) : (
         <div className="rounded-3xl border border-dashed border-slate-300 bg-white p-10 text-center space-y-3">
           <Heart className="mx-auto h-10 w-10 text-slate-400" />
-          <h2 className="font-display text-lg font-bold text-slate-900">No saved trips yet</h2>
-          <p className="text-sm text-slate-600">Tap Save on any coastal listing to keep track of it here.</p>
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            {localArea ? "No saved local trips yet" : "Set your local area"}
+          </h2>
+          <p className="text-sm text-slate-600">
+            {localArea
+              ? "Save a nearby coastal listing to keep track of it here."
+              : "Saved listings are shown only when they match your current local marketplace area."}
+          </p>
           <Link
             href="/explore"
             className="inline-flex h-11 items-center rounded-xl bg-[#0A2540] px-4 text-sm font-semibold text-white"

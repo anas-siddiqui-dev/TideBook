@@ -42,6 +42,7 @@ export function MobileBottomNav() {
             <Link
               key={item.href}
               href={item.href}
+              prefetch={item.href === "/bookings" || item.href === "/account" ? false : undefined}
               className={cn(
                 "flex flex-col items-center justify-center gap-1 min-h-11 text-[11px] font-medium transition-colors",
                 active ? "text-teal-700 font-semibold" : "text-slate-500 hover:text-slate-900"

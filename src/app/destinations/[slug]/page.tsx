@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import { MapPin, Calendar } from "lucide-react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { searchListings } from "@/lib/services/matching.service";
@@ -7,6 +8,7 @@ import { SafetyBadge } from "@/components/ui/SafetyBadge";
 import { ListingCard } from "@/components/listings/ListingCard";
 import { formatCategoryLabel } from "@/lib/utils";
 import type { Destination, SafetyStatus } from "@/types/database";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +19,7 @@ export default async function DestinationPage({
 }) {
   const { slug } = await params;
   const supabase = await createSupabaseServerClient();
+  const localArea = getCustomerSearchArea(await headers());
 
   if (!supabase) {
     return (
@@ -42,7 +45,7 @@ export default async function DestinationPage({
       .from("current_safety_statuses")
       .select("*")
       .eq("destination_id", destination.id),
-    searchListings({ destinationId: destination.id, pageSize: 12 }),
+    searchListings({ destinationId: destination.id, localArea, pageSize: 12 }),
   ]);
 
   return (
@@ -98,7 +101,7 @@ export default async function DestinationPage({
             Trips in {destination.name}
           </h2>
           <Link
-            href={`/explore?destinationId=${destination.id}`}
+            href="/explore"
             className="text-sm font-semibold text-teal-700 hover:underline"
           >
             Filter all →
@@ -117,7 +120,9 @@ export default async function DestinationPage({
           </div>
         ) : (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-600">
-            No approved listings in {destination.name} yet.
+            {listingsResult.locationRequired
+              ? "Set your local area in Explore before viewing nearby listings."
+              : `No approved listings in ${destination.name} match your current local area.`}
           </div>
         )}
       </section>

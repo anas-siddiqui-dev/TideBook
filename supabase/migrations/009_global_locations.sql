@@ -285,6 +285,10 @@ CREATE TRIGGER trg_vendor_sync_primary_service_area
   ON public.vendors
   FOR EACH ROW EXECUTE FUNCTION public.sync_primary_vendor_service_area();
 
+ALTER FUNCTION public.sync_primary_vendor_service_area() OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.sync_primary_vendor_service_area()
+  FROM PUBLIC, anon, authenticated;
+
 ALTER TABLE public.vendor_service_areas ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Operators view their own service areas"
   ON public.vendor_service_areas FOR SELECT
@@ -294,12 +298,6 @@ CREATE POLICY "Operators view their own service areas"
       WHERE v.id = vendor_id AND v.owner_id = auth.uid()
     )
     OR public.is_admin()
-  );
-CREATE POLICY "Approved service areas are public"
-  ON public.vendor_service_areas FOR SELECT
-  USING (
-    is_verified = true
-    AND public.is_approved_vendor(vendor_id)
   );
 CREATE POLICY "Operators submit pending service areas"
   ON public.vendor_service_areas FOR INSERT
@@ -339,6 +337,15 @@ CREATE POLICY "Admins manage service areas"
   ON public.vendor_service_areas FOR ALL
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
+
+DROP POLICY IF EXISTS "Approved service areas are public"
+  ON public.vendor_service_areas;
+REVOKE ALL PRIVILEGES ON TABLE public.vendor_service_areas
+  FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE, DELETE
+  ON TABLE public.vendor_service_areas TO authenticated;
+GRANT ALL PRIVILEGES
+  ON TABLE public.vendor_service_areas TO service_role;
 
 DROP POLICY IF EXISTS "Public views approved vendors, owner & admin view own/all"
   ON public.vendors;
@@ -416,6 +423,7 @@ SELECT
 FROM public.listings l
 JOIN public.vendors v ON v.id = l.vendor_id
 WHERE l.approval_status = 'approved'
+  AND l.is_available = true
   AND v.status = 'approved';
 
 GRANT SELECT ON public.public_listings TO anon, authenticated;
@@ -455,13 +463,14 @@ AS $$
   candidates AS (
     SELECT
       l.id AS listing_id,
+      listing_distance.distance_m AS listing_distance_m,
       CASE
         WHEN listing_distance.distance_m IS NULL
           THEN service_area_distance.distance_m
         WHEN service_area_distance.distance_m IS NULL
           THEN listing_distance.distance_m
         ELSE LEAST(listing_distance.distance_m, service_area_distance.distance_m)
-      END AS distance_m,
+      END AS match_distance_m,
       l.price_amount,
       l.currency,
       l.rating_avg,
@@ -545,7 +554,7 @@ AS $$
   ranked AS (
     SELECT
       c.listing_id,
-      c.distance_m,
+      c.listing_distance_m AS distance_m,
       count(*) OVER () AS total_count
     FROM candidates c
     ORDER BY
@@ -555,13 +564,21 @@ AS $$
       CASE WHEN p_sort = 'rating' THEN c.rating_avg END DESC,
       CASE WHEN p_sort = 'recommended' THEN c.safety_rank END DESC,
       CASE WHEN p_sort = 'recommended' THEN c.rating_avg END DESC,
-      CASE WHEN p_sort = 'recommended' AND c.distance_m IS NOT NULL THEN c.distance_m END ASC NULLS LAST,
+      CASE
+        WHEN p_sort = 'recommended' AND c.match_distance_m IS NOT NULL
+          THEN c.match_distance_m
+      END ASC NULLS LAST,
       c.listing_id
     OFFSET (GREATEST(COALESCE(p_page, 1), 1) - 1) * LEAST(GREATEST(COALESCE(p_page_size, 9), 1), 24)
     LIMIT LEAST(GREATEST(COALESCE(p_page_size, 9), 1), 24)
   )
   SELECT * FROM ranked;
 $$;
+
+ALTER FUNCTION public.search_public_listings(
+  text, uuid, double precision, double precision, integer, text, integer,
+  numeric, text, text, text, integer, integer
+) OWNER TO postgres;
 
 REVOKE ALL ON FUNCTION public.search_public_listings(
   text, uuid, double precision, double precision, integer, text, integer,

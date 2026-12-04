@@ -1,55 +1,76 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { searchListings } from "@/lib/services/matching.service";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 import type { ListingCategory } from "@/types/database";
 
+const searchSchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  category: z.enum(["all", "beach_hut", "boat", "jet_ski", "coastal_gear"]).default("all"),
+  guests: z.coerce.number().int().min(1).max(100).optional(),
+  minPrice: z.coerce.number().min(0).optional(),
+  maxPrice: z.coerce.number().min(0).optional(),
+  currency: z.string().trim().length(3).transform((value) => value.toUpperCase()).optional(),
+  facility: z.array(z.string().trim().min(1).max(100)).max(30).default([]),
+  startDate: z.string().date().optional(),
+  endDate: z.string().date().optional(),
+  sort: z.enum(["recommended", "price_asc", "price_desc", "rating"]).default("recommended"),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+}).refine(
+  (value) =>
+    ((value.minPrice === undefined && value.maxPrice === undefined) || Boolean(value.currency)) &&
+    (value.minPrice === undefined ||
+      value.maxPrice === undefined ||
+      value.minPrice <= value.maxPrice) &&
+    ((value.startDate === undefined) === (value.endDate === undefined)),
+  { message: "Budget filters require a currency and valid range; availability requires both dates." }
+);
+
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const categoryParam = searchParams.get("category") ?? "all";
-  const category = (
-    ["all", "beach_hut", "boat", "jet_ski", "coastal_gear"].includes(categoryParam)
-      ? categoryParam
-      : "all"
-  ) as ListingCategory | "all";
-
-  const safetyParam = searchParams.get("safety") ?? "ALL";
-  const safety = (
-    ["GO", "CAUTION", "ALL"].includes(safetyParam) ? safetyParam : "ALL"
-  ) as "GO" | "CAUTION" | "ALL";
-
-  const sortParam = searchParams.get("sort") ?? "recommended";
-  const sort = (
-    ["recommended", "price_asc", "price_desc", "rating"].includes(sortParam)
-      ? sortParam
-      : "recommended"
-  ) as "recommended" | "price_asc" | "price_desc" | "rating";
-  const rawCurrency = searchParams.get("currency")?.trim();
-  const currency =
-    rawCurrency && /^[A-Za-z]{3}$/.test(rawCurrency) ? rawCurrency.toUpperCase() : undefined;
-  const rawMaxPrice = searchParams.get("maxPrice");
-  const maxPrice =
-    rawMaxPrice && rawMaxPrice.trim() ? Number(rawMaxPrice) : undefined;
-
-  if (
-    (rawCurrency && !currency) ||
-    (maxPrice !== undefined &&
-      (!Number.isFinite(maxPrice) || maxPrice < 0 || !currency))
-  ) {
+  const url = new URL(request.url);
+  const raw = {
+    q: url.searchParams.get("q") || undefined,
+    category: url.searchParams.get("category") || undefined,
+    guests: url.searchParams.get("guests") || undefined,
+    minPrice: url.searchParams.get("minPrice") || undefined,
+    maxPrice: url.searchParams.get("maxPrice") || undefined,
+    currency: url.searchParams.get("currency") || undefined,
+    facility: url.searchParams.getAll("facility"),
+    startDate: url.searchParams.get("startDate") || undefined,
+    endDate: url.searchParams.get("endDate") || undefined,
+    sort: url.searchParams.get("sort") || undefined,
+    page: url.searchParams.get("page") || undefined,
+  };
+  const parsed = searchSchema.safeParse(raw);
+  if (!parsed.success) {
     return NextResponse.json(
-      { error: "Maximum price requires a valid three-letter currency code." },
+      { error: parsed.error.issues[0]?.message ?? "Invalid search filters." },
       { status: 400 }
     );
   }
 
+  const localArea = getCustomerSearchArea(request.headers);
+  if (!localArea) {
+    return NextResponse.json(
+      { error: "Set your current local area before searching. Worldwide results are not available." },
+      { status: 428 }
+    );
+  }
+
+  const category = parsed.data.category as ListingCategory | "all";
   const result = await searchListings({
-    query: searchParams.get("q") ?? undefined,
-    destinationId: searchParams.get("destinationId") ?? undefined,
+    query: parsed.data.q,
     category,
-    safety,
-    guests: searchParams.get("guests") ? Number(searchParams.get("guests")) : undefined,
-    maxPrice,
-    currency,
-    sort,
-    page: searchParams.get("page") ? Number(searchParams.get("page")) : 1,
+    guests: parsed.data.guests,
+    minPrice: parsed.data.minPrice,
+    maxPrice: parsed.data.maxPrice,
+    currency: parsed.data.currency,
+    amenities: parsed.data.facility,
+    startDate: parsed.data.startDate,
+    endDate: parsed.data.endDate,
+    localArea,
+    sort: parsed.data.sort,
+    page: parsed.data.page,
     pageSize: 9,
   });
 

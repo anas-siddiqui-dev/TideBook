@@ -19,6 +19,7 @@ interface BookingPanelProps {
   isSignedIn: boolean;
   stripeConfigured: boolean;
   destinationTimeZone?: string | null;
+  defaultContact?: string;
 }
 
 export function BookingPanel({
@@ -32,6 +33,7 @@ export function BookingPanel({
   isSignedIn,
   stripeConfigured,
   destinationTimeZone,
+  defaultContact = "",
 }: BookingPanelProps) {
   const router = useRouter();
   const { notify } = useToast();
@@ -41,13 +43,19 @@ export function BookingPanel({
     safetyStatus === "NO-GO" ? "enquiry" : "booking"
   );
   const [tripDate, setTripDate] = useState(today);
+  const [endDate, setEndDate] = useState("");
   const [guestCount, setGuestCount] = useState(Math.min(2, maxCapacity));
+  const [contactInfo, setContactInfo] = useState(defaultContact);
+  const [budgetNote, setBudgetNote] = useState("");
   const [customerNotes, setCustomerNotes] = useState("");
   const [safetyAck, setSafetyAck] = useState(safetyStatus === "GO");
   const [submitting, setSubmitting] = useState(false);
 
   const isNoGoBookingBlocked = safetyStatus === "NO-GO" && requestType === "booking";
-  const isDateBlocked = blockedDates.includes(tripDate);
+  const isDateBlocked =
+    blockedDates.includes(tripDate) ||
+    (Boolean(endDate) &&
+      blockedDates.some((d) => d >= tripDate && d <= endDate));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,10 +74,21 @@ export function BookingPanel({
       return;
     }
 
+    if (endDate && endDate < tripDate) {
+      notify("End date must be on or after the trip date.", "error");
+      return;
+    }
+
     if (safetyStatus !== "GO" && !safetyAck) {
       notify("Please acknowledge the current sea-condition advisory first.", "error");
       return;
     }
+
+    const noteParts = [
+      contactInfo.trim() ? `Contact: ${contactInfo.trim()}` : "",
+      budgetNote.trim() ? `Budget (${currency}): ${budgetNote.trim()}` : "",
+      customerNotes.trim() ? `Requirements: ${customerNotes.trim()}` : "",
+    ].filter(Boolean);
 
     setSubmitting(true);
     try {
@@ -80,9 +99,10 @@ export function BookingPanel({
           listing_id: listingId,
           request_type: requestType,
           trip_date: tripDate,
+          end_date: endDate || null,
           guest_count: Number(guestCount),
           safety_acknowledged: safetyAck,
-          customer_notes: customerNotes.trim() || null,
+          customer_notes: noteParts.length ? noteParts.join("\n") : null,
         }),
       });
       const data = await res.json();
@@ -202,6 +222,23 @@ export function BookingPanel({
           </div>
 
           <div>
+            <label htmlFor="booking-end-date" className="block text-xs font-semibold text-slate-700 mb-1">
+              End Date (optional)
+            </label>
+            <div className="relative">
+              <Calendar className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+              <input
+                id="booking-end-date"
+                type="date"
+                min={tripDate || today}
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
             <label htmlFor="booking-guests" className="block text-xs font-semibold text-slate-700 mb-1">
               Guests (max {maxCapacity})
             </label>
@@ -219,18 +256,46 @@ export function BookingPanel({
               />
             </div>
           </div>
+
+          <div>
+            <label htmlFor="booking-budget" className="block text-xs font-semibold text-slate-700 mb-1">
+              Budget ({currency}, optional)
+            </label>
+            <input
+              id="booking-budget"
+              type="text"
+              value={budgetNote}
+              onChange={(e) => setBudgetNote(e.target.value)}
+              placeholder={`e.g. ${priceAmount} ${currency}`}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="booking-contact" className="block text-xs font-semibold text-slate-700 mb-1">
+            Contact phone or email for operator
+          </label>
+          <input
+            id="booking-contact"
+            type="text"
+            value={contactInfo}
+            onChange={(e) => setContactInfo(e.target.value)}
+            placeholder="Phone number or email for arrival coordination"
+            className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
+          />
         </div>
 
         <div>
           <label htmlFor="booking-notes" className="block text-xs font-semibold text-slate-700 mb-1">
-            Trip notes or experience details
+            Requirements & trip notes
           </label>
           <textarea
             id="booking-notes"
             rows={3}
             value={customerNotes}
             onChange={(e) => setCustomerNotes(e.target.value)}
-            placeholder="Share preferred launch time, experience level, or gear questions..."
+            placeholder="Share preferred launch time, experience level, or gear requirements..."
             className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
           />
         </div>

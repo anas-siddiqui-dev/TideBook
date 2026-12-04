@@ -1,5 +1,7 @@
 import { Suspense } from "react";
+import { headers } from "next/headers";
 import { searchListings } from "@/lib/services/matching.service";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 import { getIntegrationStatus } from "@/lib/env";
 import { SetupBanner } from "@/components/ui/SetupBanner";
 import { ExploreClient } from "@/components/search/ExploreClient";
@@ -18,16 +20,13 @@ export default async function ExplorePage({
 }) {
   const sp = await searchParams;
   const getStr = (k: string) => (typeof sp[k] === "string" ? sp[k] : undefined);
+  const requestHeaders = await headers();
+  const localArea = getCustomerSearchArea(requestHeaders);
 
   const catRaw = getStr("category") ?? "all";
   const category = (
     ["all", "beach_hut", "boat", "jet_ski", "coastal_gear"].includes(catRaw) ? catRaw : "all"
   ) as ListingCategory | "all";
-
-  const safetyRaw = getStr("safety") ?? "ALL";
-  const safety = (
-    ["ALL", "GO", "CAUTION"].includes(safetyRaw) ? safetyRaw : "ALL"
-  ) as "ALL" | "GO" | "CAUTION";
 
   const sortRaw = getStr("sort") ?? "recommended";
   const sort = (
@@ -35,18 +34,8 @@ export default async function ExplorePage({
       ? sortRaw
       : "recommended"
   ) as "recommended" | "price_asc" | "price_desc" | "rating";
-  const nearLat = Number(getStr("nearLat"));
-  const nearLon = Number(getStr("nearLon"));
-  const radiusKm = Number(getStr("radiusKm"));
-  const validNearPoint =
-    Number.isFinite(nearLat) &&
-    Number.isFinite(nearLon) &&
-    nearLat >= -90 &&
-    nearLat <= 90 &&
-    nearLon >= -180 &&
-    nearLon <= 180;
-  const validRadius = Number.isFinite(radiusKm) && radiusKm >= 1 && radiusKm <= 500;
-  const validNearSearch = validNearPoint && validRadius;
+  const rawMinPrice = getStr("minPrice");
+  const parsedMinPrice = rawMinPrice === undefined ? undefined : Number(rawMinPrice);
   const rawMaxPrice = getStr("maxPrice");
   const parsedMaxPrice = rawMaxPrice === undefined ? undefined : Number(rawMaxPrice);
   const rawCurrency = getStr("currency")?.trim();
@@ -57,18 +46,25 @@ export default async function ExplorePage({
     Promise.resolve(getIntegrationStatus()),
     searchListings({
       query: getStr("q"),
-      destinationId: getStr("destinationId"),
       category,
-      safety,
       guests: getStr("guests") ? Number(getStr("guests")) : undefined,
+      minPrice:
+        Number.isFinite(parsedMinPrice) && parsedMinPrice! >= 0 && currency
+          ? parsedMinPrice
+          : undefined,
       maxPrice:
         Number.isFinite(parsedMaxPrice) && parsedMaxPrice! >= 0 && currency
           ? parsedMaxPrice
           : undefined,
       currency,
-      latitude: validNearSearch ? nearLat : undefined,
-      longitude: validNearSearch ? nearLon : undefined,
-      radiusKm: validNearSearch ? radiusKm : undefined,
+      amenities: Array.isArray(sp.facility)
+        ? sp.facility
+        : typeof sp.facility === "string"
+          ? [sp.facility]
+          : [],
+      startDate: getStr("startDate"),
+      endDate: getStr("endDate"),
+      localArea,
       sort,
       page: getStr("page") ? Number(getStr("page")) : 1,
       pageSize: 9,
@@ -82,7 +78,7 @@ export default async function ExplorePage({
           Explore Coastal Trips & Rentals
         </h1>
         <p className="text-sm text-slate-600">
-          Filter approved beach huts, boats, and jet skis by destination, capacity, budget, and live Sea Gate status.
+          Discover approved listings near your current area. Location is used privately to keep results local.
         </p>
       </div>
 
@@ -94,9 +90,10 @@ export default async function ExplorePage({
           initialTotal={results.total}
           initialPage={results.page}
           initialTotalPages={results.totalPages}
-          destinations={results.destinations}
           configured={results.configured}
           searchError={results.error}
+          locationAvailable={!results.locationRequired}
+          locationSource={localArea?.source ?? null}
         />
       </Suspense>
     </div>

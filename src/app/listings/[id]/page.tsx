@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { headers } from "next/headers";
 import {
   MapPin,
   Users,
@@ -19,6 +20,7 @@ import { SafetyBadge } from "@/components/ui/SafetyBadge";
 import { BookingPanel } from "@/components/listings/BookingPanel";
 import { SaveListingButton } from "@/components/listings/SaveListingButton";
 import { formatCategorySingular, formatTimestamp } from "@/lib/utils";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 
 export const dynamic = "force-dynamic";
 
@@ -28,8 +30,9 @@ export default async function ListingDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [{ configured, listing, reviews, blockedDates }, auth] = await Promise.all([
-    getListingDetailByIdOrSlug(id),
+  const localArea = getCustomerSearchArea(await headers());
+  const [{ configured, locationRequired, listing, reviews, blockedDates }, auth] = await Promise.all([
+    getListingDetailByIdOrSlug(id, localArea),
     getCurrentAuthContext(),
   ]);
 
@@ -42,6 +45,21 @@ export default async function ListingDetailPage({
         </p>
         <Link href="/explore" className="text-sm font-semibold text-teal-700 underline">
           Back to Explore
+        </Link>
+      </div>
+    );
+  }
+
+  if (locationRequired) {
+    return (
+      <div className="mx-auto max-w-4xl px-4 py-12 text-center space-y-3">
+        <h1 className="font-display text-2xl font-bold">Set your local area</h1>
+        <p className="text-sm text-slate-600">
+          This listing can only be viewed when it is within your current local marketplace area.
+          Set your location from Explore; TideBook will not show worldwide listings as a fallback.
+        </p>
+        <Link href="/explore" className="text-sm font-semibold text-teal-700 underline">
+          Set location and explore
         </Link>
       </div>
     );
@@ -443,6 +461,7 @@ export default async function ListingDetailPage({
             isSignedIn={Boolean(auth)}
             stripeConfigured={integrationStatus.stripeConfigured}
             destinationTimeZone={listing.time_zone ?? listing.destination?.time_zone}
+            defaultContact={auth?.profile.phone || auth?.email || ""}
           />
         </aside>
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white px-3 pb-safe pt-3 md:hidden">

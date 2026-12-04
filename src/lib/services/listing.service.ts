@@ -1,9 +1,28 @@
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import type { Listing, PublicVendor, SafetyStatus } from "@/types/database";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  LOCAL_SEARCH_RADIUS_METERS,
+  type LocalSearchArea,
+} from "@/lib/services/customer-location.service";
+import { getLiveListingSafetyStatus } from "@/lib/services/safety.service";
+import type { Listing, PublicVendor } from "@/types/database";
 
-export async function getListingDetailByIdOrSlug(idOrSlug: string) {
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) return { configured: false, listing: null, reviews: [], blockedDates: [] };
+export async function getListingDetailByIdOrSlug(
+  idOrSlug: string,
+  localArea: LocalSearchArea | null
+) {
+  const supabase = createSupabaseAdminClient();
+  if (!supabase) {
+    return {
+      configured: false,
+      locationRequired: !localArea,
+      listing: null,
+      reviews: [],
+      blockedDates: [],
+    };
+  }
+  if (!localArea) {
+    return { configured: true, locationRequired: true, listing: null, reviews: [], blockedDates: [] };
+  }
 
   const isUuid =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
@@ -18,16 +37,37 @@ export async function getListingDetailByIdOrSlug(idOrSlug: string) {
     : query.eq("slug", idOrSlug).maybeSingle<Listing>());
 
   if (!listing) {
-    return { configured: true, listing: null, reviews: [], blockedDates: [] };
+    return { configured: true, locationRequired: false, listing: null, reviews: [], blockedDates: [] };
   }
 
-  const [{ data: safety }, { data: reviews }, { data: blockedDates }, { data: vendor }] = await Promise.all([
+  const { data: localMatch, error: localMatchError } = await supabase.rpc(
+    "search_local_listings",
+    {
+      p_latitude: localArea.latitude,
+      p_longitude: localArea.longitude,
+      p_radius_m: LOCAL_SEARCH_RADIUS_METERS,
+      p_listing_id: listing.id,
+      p_page_size: 1,
+    }
+  );
+  if (localMatchError || !localMatch?.length) {
+    if (localMatchError) {
+      console.error("Listing local-area check failed", { code: localMatchError.code });
+    }
+    return { configured: true, locationRequired: false, listing: null, reviews: [], blockedDates: [] };
+  }
+
+  const [
+    { data: listingCoordinates },
+    { data: reviews },
+    { data: blockedDates },
+    { data: vendor },
+  ] = await Promise.all([
     supabase
-      .from("current_safety_statuses")
-      .select("*")
-      .eq("destination_id", listing.destination_id)
-      .eq("category", listing.category)
-      .maybeSingle<SafetyStatus>(),
+      .from("listings")
+      .select("latitude, longitude, location_verified")
+      .eq("id", listing.id)
+      .maybeSingle(),
     supabase
       .from("reviews")
       .select("*, author:profiles(full_name)")
@@ -38,6 +78,7 @@ export async function getListingDetailByIdOrSlug(idOrSlug: string) {
       .from("listing_availability")
       .select("blocked_date, reason")
       .eq("listing_id", listing.id)
+      .eq("availability_status", "blocked")
       .gte("blocked_date", new Date().toISOString().slice(0, 10)),
     supabase
       .from("public_vendors")
@@ -46,12 +87,22 @@ export async function getListingDetailByIdOrSlug(idOrSlug: string) {
       .maybeSingle(),
   ]);
 
+  const safety = await getLiveListingSafetyStatus({
+    id: listing.id,
+    destination_id: listing.destination_id,
+    category: listing.category,
+    latitude: listingCoordinates?.latitude ?? null,
+    longitude: listingCoordinates?.longitude ?? null,
+    location_verified: listingCoordinates?.location_verified ?? false,
+  });
+
   return {
     configured: true,
+    locationRequired: false,
     listing: {
       ...listing,
       vendor: (vendor ?? undefined) as PublicVendor | undefined,
-      safety: safety ?? null,
+      safety,
     },
     reviews: reviews ?? [],
     blockedDates: blockedDates ?? [],

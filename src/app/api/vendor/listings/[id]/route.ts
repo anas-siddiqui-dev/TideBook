@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireRole } from "@/lib/services/auth.service";
+import { dispatchNotification } from "@/lib/services/notification.service";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { listingSchema } from "@/lib/validators/listing";
 
@@ -42,12 +43,31 @@ export async function PATCH(
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
+  const { data: destination, error: destinationError } = await admin
+    .from("destinations")
+    .select("is_active")
+    .eq("id", parsed.data.destination_id)
+    .maybeSingle();
+  if (destinationError) {
+    return NextResponse.json({ error: "Could not verify the listing destination." }, { status: 503 });
+  }
+  if (!destination?.is_active) {
+    return NextResponse.json({ error: "Select an existing active destination." }, { status: 400 });
+  }
+
   const locationChanged =
     existing.latitude !== (parsed.data.latitude ?? null) ||
     existing.longitude !== (parsed.data.longitude ?? null) ||
     existing.country_code !== (parsed.data.country_code ?? null) ||
     existing.locality !== (parsed.data.locality ?? null) ||
     existing.admin_area !== (parsed.data.admin_area ?? null);
+  const destinationChanged =
+    existing.destination_id !== parsed.data.destination_id ||
+    existing.category !== parsed.data.category;
+  const sendForReview =
+    !isAdmin &&
+    existing.approval_status === "approved" &&
+    (locationChanged || destinationChanged);
   const { data: listing, error } = await admin
     .from("listings")
     .update({
@@ -73,7 +93,7 @@ export async function PATCH(
       longitude: parsed.data.longitude ?? null,
       time_zone: parsed.data.time_zone ?? null,
       ...(locationChanged ? { location_verified: false } : {}),
-      ...(locationChanged && existing.approval_status === "approved"
+      ...(sendForReview
         ? { approval_status: "pending" }
         : {}),
     })
@@ -82,6 +102,38 @@ export async function PATCH(
     .single();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+
+  if (sendForReview && listing) {
+    const [{ data: admins }, { data: vendor }] = await Promise.all([
+      admin.from("profiles").select("id").eq("role", "admin"),
+      admin
+        .from("vendors")
+        .select("owner_id, contact_email, business_name")
+        .eq("id", existing.vendor_id)
+        .maybeSingle(),
+    ]);
+    for (const administrator of admins ?? []) {
+      await dispatchNotification({
+        recipientId: administrator.id,
+        type: "admin_alert",
+        title: `Listing Pending Approval: ${listing.title}`,
+        body: `${vendor?.business_name ?? "An operator"} updated a listing that now requires admin review.`,
+        actionUrl: "/admin/listings",
+      });
+    }
+    if (vendor) {
+      await dispatchNotification({
+        recipientId: vendor.owner_id,
+        type: "system",
+        title: `Listing submitted for review: ${listing.title}`,
+        body: "Your listing changes are under admin review and will not appear in public search until approved.",
+        actionUrl: `/vendor/listings/${listing.id}/edit`,
+        sendEmail: true,
+        recipientEmail: vendor.contact_email,
+      });
+    }
+  }
+
   return NextResponse.json({ listing });
 }
 

@@ -10,7 +10,12 @@ import type { Destination, Listing, ListingImage } from "@/types/database";
 interface ListingFormProps {
   destinations: Destination[];
   initialListing?: Listing | null;
-  initialBlockedDates?: Array<{ id: string; blocked_date: string; reason: string }>;
+  initialBlockedDates?: Array<{
+    id: string;
+    blocked_date: string;
+    reason: string;
+    availability_status?: "available" | "blocked";
+  }>;
 }
 
 export function ListingForm({
@@ -20,17 +25,20 @@ export function ListingForm({
 }: ListingFormProps) {
   const router = useRouter();
   const { notify } = useToast();
+  const defaultDestination = destinations.find(
+    (destination) => destination.id === initialListing?.destination_id
+  ) ?? destinations.find((destination) => destination.country_code === "PK") ?? destinations[0];
 
   const [title, setTitle] = useState(initialListing?.title ?? "");
-  const [category, setCategory] = useState(initialListing?.category ?? "boat");
+  const [category, setCategory] = useState(initialListing?.category ?? "beach_hut");
   const [destinationId, setDestinationId] = useState(
-    initialListing?.destination_id ?? destinations[0]?.id ?? ""
+    initialListing?.destination_id ?? defaultDestination?.id ?? ""
   );
   const initialDestination = destinations.find(
-    (destination) => destination.id === (initialListing?.destination_id ?? destinations[0]?.id)
+    (destination) => destination.id === (initialListing?.destination_id ?? defaultDestination?.id)
   );
   const [currency, setCurrency] = useState(
-    initialListing?.currency ?? initialDestination?.default_currency ?? ""
+    initialListing?.currency ?? initialDestination?.default_currency ?? "USD"
   );
   const [countryCode, setCountryCode] = useState(
     initialListing?.country_code ?? initialDestination?.country_code ?? ""
@@ -44,9 +52,13 @@ export function ListingForm({
   const [longitude, setLongitude] = useState<number | null>(initialListing?.longitude ?? null);
   const [summary, setSummary] = useState(initialListing?.summary ?? "");
   const [description, setDescription] = useState(initialListing?.description ?? "");
-  const [priceAmount, setPriceAmount] = useState(String(initialListing?.price_amount ?? 180));
-  const [priceUnit, setPriceUnit] = useState(initialListing?.price_unit ?? "half_day");
-  const [capacity, setCapacity] = useState(String(initialListing?.capacity ?? 6));
+  const [priceAmount, setPriceAmount] = useState(
+    String(initialListing?.price_amount ?? (initialDestination?.country_code === "PK" ? 30000 : 180))
+  );
+  const [priceUnit, setPriceUnit] = useState(initialListing?.price_unit ?? "day");
+  const [capacity, setCapacity] = useState(
+    String(initialListing?.capacity ?? (initialDestination?.country_code === "PK" ? 20 : 6))
+  );
   const [minExp, setMinExp] = useState(initialListing?.min_experience_level ?? "beginner");
   const [meetingPoint, setMeetingPoint] = useState(initialListing?.meeting_point ?? "");
   const [amenitiesText, setAmenitiesText] = useState(
@@ -68,6 +80,7 @@ export function ListingForm({
   const [blockedDates, setBlockedDates] = useState(initialBlockedDates);
   const [newBlockedDate, setNewBlockedDate] = useState("");
   const [newBlockedReason, setNewBlockedReason] = useState("Maintenance / chartered");
+  const [availabilityStatus, setAvailabilityStatus] = useState<"available" | "blocked">("blocked");
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -180,6 +193,7 @@ export function ListingForm({
       body: JSON.stringify({
         blocked_date: newBlockedDate,
         reason: newBlockedReason,
+        availability_status: availabilityStatus,
       }),
     });
     const data = await res.json();
@@ -189,7 +203,7 @@ export function ListingForm({
     }
     setBlockedDates((prev) => [...prev.filter((b) => b.blocked_date !== newBlockedDate), data.block]);
     setNewBlockedDate("");
-    notify("Date blocked on calendar", "success");
+    notify(availabilityStatus === "available" ? "Date marked available" : "Date blocked on calendar", "success");
   };
 
   const handleRemoveBlock = async (date: string) => {
@@ -218,7 +232,7 @@ export function ListingForm({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
-              placeholder="e.g. 24ft Reef Pontoon Charter with Captain"
+              placeholder="e.g. Hawke's Bay Sunset Cabana"
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
             />
           </div>
@@ -343,7 +357,7 @@ export function ListingForm({
               value={meetingPoint}
               onChange={(e) => setMeetingPoint(e.target.value)}
               required
-              placeholder="e.g. Slip B-12, Key Biscayne Harbor"
+              placeholder="e.g. Hawke's Bay, Karachi, Pakistan"
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
             />
           </div>
@@ -455,7 +469,7 @@ export function ListingForm({
               type="text"
               value={amenitiesText}
               onChange={(e) => setAmenitiesText(e.target.value)}
-              placeholder="Shade canopy, Cooler, Bluetooth audio"
+              placeholder="Generator/Solar, Fresh Water, BBQ Area, Rooftop Terrace, AC"
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm"
             />
           </div>
@@ -555,7 +569,7 @@ export function ListingForm({
           <div className="rounded-3xl border border-slate-200 bg-white p-5 space-y-4">
             <h2 className="font-display text-lg font-bold text-slate-950 flex items-center gap-2">
               <CalendarOff className="h-5 w-5 text-slate-500" />
-              Blocked Dates
+              Availability Calendar
             </h2>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -571,12 +585,21 @@ export function ListingForm({
                 placeholder="Reason"
                 className="h-10 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
               />
+              <select
+                value={availabilityStatus}
+                onChange={(e) => setAvailabilityStatus(e.target.value as "available" | "blocked")}
+                aria-label="Availability action"
+                className="h-10 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs"
+              >
+                <option value="blocked">Block date</option>
+                <option value="available">Mark available</option>
+              </select>
               <button
                 type="button"
                 onClick={handleAddBlock}
                 className="h-10 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white cursor-pointer"
               >
-                Block Date
+                Save Date
               </button>
             </div>
             <div className="space-y-2">
@@ -586,19 +609,23 @@ export function ListingForm({
                   className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-xs"
                 >
                   <span>
-                    <strong>{b.blocked_date}</strong> · {b.reason}
+                    <strong>{b.blocked_date}</strong> ·{" "}
+                    {b.availability_status === "available" ? "Available" : "Blocked"} · {b.reason}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleRemoveBlock(b.blocked_date)}
                     className="text-rose-600 font-semibold hover:underline cursor-pointer"
                   >
-                    Remove
+                    Reset
                   </button>
                 </div>
               ))}
               {blockedDates.length === 0 && (
-                <p className="text-xs text-slate-500">No dates blocked.</p>
+                <p className="text-xs text-slate-500">
+                  Without an explicit schedule, unblocked dates are open. Once you mark dates available,
+                  customers can request only those dates; blocked dates always remain unavailable.
+                </p>
               )}
             </div>
           </div>

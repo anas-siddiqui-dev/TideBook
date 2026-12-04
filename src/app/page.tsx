@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { headers } from "next/headers";
 import {
   Anchor,
   ArrowRight,
@@ -18,14 +19,16 @@ import { SafetyBadge } from "@/components/ui/SafetyBadge";
 import { HeroCarousel } from "@/components/home/HeroCarousel";
 import { ListingCard } from "@/components/listings/ListingCard";
 import { formatTimestamp } from "@/lib/utils";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
   const integrationStatus = getIntegrationStatus();
+  const localArea = getCustomerSearchArea(await headers());
   const [safetyOverview, searchResult] = await Promise.all([
     getSafetyOverviewData(),
-    searchListings({ page: 1, pageSize: 6 }),
+    searchListings({ page: 1, pageSize: 6, localArea }),
   ]);
 
   const featuredDestinations = safetyOverview.destinations.filter((d) => d.is_featured);
@@ -270,7 +273,9 @@ export default async function HomePage() {
                   : "Connect Supabase to load coastal listings"}
               </h3>
               <p className="text-sm text-slate-600 max-w-md mx-auto">
-                {searchResult.configured
+                {searchResult.configured && searchResult.locationRequired
+                  ? "Set your current location in Explore to see listings near you. TideBook never falls back to a worldwide marketplace."
+                  : searchResult.configured
                   ? "Operators can register in the Vendor Portal and submit beach huts, boats, or jet skis for admin approval."
                   : "Once your Supabase project and migrations are connected, approved beach huts, boats, and jet skis appear here automatically."}
               </p>

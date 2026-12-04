@@ -2,25 +2,18 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { smartMatchListings } from "@/lib/services/matching.service";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { getCustomerSearchArea } from "@/lib/services/customer-location.service";
 
 const smartMatchSchema = z.object({
   intentText: z.string().trim().max(300).optional(),
-  destinationId: z.string().optional(),
   category: z.enum(["all", "beach_hut", "boat", "jet_ski", "coastal_gear"]).optional(),
   guests: z.coerce.number().int().min(1).max(100).optional(),
-  maxBudget: z.coerce.number().min(10).max(50000).optional(),
+  maxBudget: z.coerce.number().min(0).max(100_000_000).optional(),
   currency: z.string().trim().length(3).transform((value) => value.toUpperCase()).optional(),
   experienceLevel: z.enum(["beginner", "intermediate", "advanced"]).optional(),
-  latitude: z.number().finite().min(-90).max(90).optional(),
-  longitude: z.number().finite().min(-180).max(180).optional(),
-  radiusKm: z.number().finite().min(1).max(500).optional(),
-}).refine(
-  (value) =>
-    (value.latitude === undefined) === (value.longitude === undefined) &&
-    (value.radiusKm === undefined ||
-      (value.latitude !== undefined && value.longitude !== undefined)),
-  { message: "Map search requires valid coordinates and a radius", path: ["latitude"] }
-);
+}).refine((value) => value.maxBudget === undefined || Boolean(value.currency), {
+  message: "A currency is required with a budget.",
+});
 
 export async function POST(request: Request) {
   const rl = checkRateLimit(`smart-match:${getClientIp(request)}`, 25, 60_000);
@@ -38,7 +31,15 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await smartMatchListings(parsed.data);
+    const localArea = getCustomerSearchArea(request.headers);
+    if (!localArea) {
+      return NextResponse.json(
+        { error: "Set your current local area before matching nearby listings." },
+        { status: 428 }
+      );
+    }
+
+    const result = await smartMatchListings({ ...parsed.data, localArea });
     return NextResponse.json(result, { status: result.error ? 503 : 200 });
   } catch {
     return NextResponse.json({ error: "Invalid request payload" }, { status: 400 });

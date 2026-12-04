@@ -1,24 +1,30 @@
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  LOCAL_SEARCH_RADIUS_METERS,
+  type LocalSearchArea,
+} from "@/lib/services/customer-location.service";
+import { getLiveListingSafetyStatus } from "@/lib/services/safety.service";
 import type {
   Destination,
   ExperienceLevel,
   Listing,
   ListingCategory,
   PublicVendor,
-  SafetyStatus,
 } from "@/types/database";
 
 export interface SearchListingsParams {
   query?: string;
   destinationId?: string;
+  listingId?: string;
   category?: ListingCategory | "all";
-  safety?: "GO" | "CAUTION" | "ALL";
   guests?: number;
+  minPrice?: number;
   maxPrice?: number;
   currency?: string;
-  latitude?: number;
-  longitude?: number;
-  radiusKm?: number;
+  amenities?: string[];
+  startDate?: string;
+  endDate?: string;
+  localArea?: LocalSearchArea | null;
   sort?: "recommended" | "price_asc" | "price_desc" | "rating";
   page?: number;
   pageSize?: number;
@@ -32,9 +38,7 @@ export interface SmartMatchInput {
   maxBudget?: number;
   currency?: string;
   experienceLevel?: ExperienceLevel;
-  latitude?: number;
-  longitude?: number;
-  radiusKm?: number;
+  localArea?: LocalSearchArea | null;
 }
 
 export interface MatchedListing extends Listing {
@@ -53,7 +57,7 @@ const EXP_RANK: Record<ExperienceLevel, number> = {
 };
 
 export async function searchListings(params: SearchListingsParams) {
-  const supabase = await createSupabaseServerClient();
+  const supabase = createSupabaseAdminClient();
   if (!supabase) {
     return {
       configured: false,
@@ -63,6 +67,7 @@ export async function searchListings(params: SearchListingsParams) {
       page: 1,
       totalPages: 1,
       destinations: [] as Destination[],
+      locationRequired: !params.localArea,
     };
   }
 
@@ -73,48 +78,63 @@ export async function searchListings(params: SearchListingsParams) {
     throw new Error("Currency filter must be a three-letter ISO 4217 code.");
   }
   if (
-    params.maxPrice !== undefined &&
-    (!Number.isFinite(params.maxPrice) ||
-      params.maxPrice < 0 ||
-      !currency)
+    (params.maxPrice !== undefined &&
+      (!Number.isFinite(params.maxPrice) || params.maxPrice < 0 || !currency)) ||
+    (params.minPrice !== undefined &&
+      (!Number.isFinite(params.minPrice) || params.minPrice < 0 || !currency)) ||
+    (params.minPrice !== undefined &&
+      params.maxPrice !== undefined &&
+      params.minPrice > params.maxPrice)
   ) {
-    throw new Error("A valid currency code is required with a maximum price.");
+    throw new Error("A valid currency code is required with a valid price range.");
+  }
+  if ((params.startDate === undefined) !== (params.endDate === undefined)) {
+    throw new Error("Select both a start and end date.");
   }
 
-  const hasLatitude = params.latitude !== undefined;
-  const hasLongitude = params.longitude !== undefined;
-  const hasRadius = params.radiusKm !== undefined;
-  if (
-    hasLatitude !== hasLongitude ||
-    (hasRadius && (!hasLatitude || !hasLongitude)) ||
-    (hasLatitude &&
-      (!Number.isFinite(params.latitude) ||
-        !Number.isFinite(params.longitude) ||
-        params.latitude! < -90 ||
-        params.latitude! > 90 ||
-        params.longitude! < -180 ||
-        params.longitude! > 180)) ||
-    (hasRadius && (params.radiusKm! < 1 || params.radiusKm! > 500))
-  ) {
-    throw new Error("Invalid location search coordinates or radius.");
+  const destinationsPromise = supabase
+    .from("destinations")
+    .select("*")
+    .eq("is_active", true)
+    .order("name");
+  if (!params.localArea) {
+    const { data: destinations, error } = await destinationsPromise;
+    if (error) {
+      console.error("Destination list query failed", { errorCode: error.code });
+    }
+    return {
+      configured: true,
+      error: error ? MARKETPLACE_UNAVAILABLE_MESSAGE : null,
+      items: [] as Listing[],
+      total: 0,
+      page,
+      totalPages: 1,
+      destinations: (destinations ?? []) as Destination[],
+      locationRequired: true,
+    };
   }
 
   const [destinationsRes, searchRes] = await Promise.all([
-    supabase.from("destinations").select("*").eq("is_active", true).order("name"),
-    supabase.rpc("search_public_listings", {
+    destinationsPromise,
+    supabase.rpc("search_local_listings", {
       p_query: params.query?.trim() || null,
       p_destination_id:
         params.destinationId && params.destinationId !== "all"
           ? params.destinationId
           : null,
-      p_latitude: params.latitude ?? null,
-      p_longitude: params.longitude ?? null,
-      p_radius_m: hasRadius ? Math.round(params.radiusKm! * 1000) : null,
+      p_latitude: params.localArea.latitude,
+      p_longitude: params.localArea.longitude,
+      p_radius_m: LOCAL_SEARCH_RADIUS_METERS,
+      p_listing_id: params.listingId ?? null,
       p_category: params.category && params.category !== "all" ? params.category : null,
       p_min_capacity: params.guests && params.guests > 0 ? params.guests : null,
-      p_max_price: params.maxPrice && params.maxPrice > 0 ? params.maxPrice : null,
+      p_min_price: params.minPrice ?? null,
+      p_max_price: params.maxPrice ?? null,
       p_currency: currency?.toUpperCase() || null,
-      p_safety: params.safety ?? "ALL",
+      p_amenities: params.amenities ?? [],
+      p_start_date: params.startDate ?? null,
+      p_end_date: params.endDate ?? null,
+      p_safety: "ALL",
       p_sort: params.sort ?? "recommended",
       p_page: page,
       p_page_size: pageSize,
@@ -133,6 +153,7 @@ export async function searchListings(params: SearchListingsParams) {
       page,
       totalPages: 1,
       destinations: (destinationsRes.data ?? []) as Destination[],
+      locationRequired: false,
     };
   }
 
@@ -160,23 +181,23 @@ export async function searchListings(params: SearchListingsParams) {
         page,
         totalPages: 1,
         destinations: (destinationsRes.data ?? []) as Destination[],
+        locationRequired: false,
       };
     }
 
     const listingRowsTyped = (listingRows ?? []) as Listing[];
     const vendorIds = [...new Set(listingRowsTyped.map((listing) => listing.vendor_id))];
-    const destinationIds = [...new Set(listingRowsTyped.map((listing) => listing.destination_id))];
-    const [{ data: safetyData, error: safetyError }, { data: vendors, error: vendorsError }] =
+    const [
+      { data: locationRows, error: locationError },
+      { data: vendors, error: vendorsError },
+    ] =
       await Promise.all([
-        supabase
-          .from("current_safety_statuses")
-          .select("*")
-          .in("destination_id", destinationIds),
+        supabase.from("listings").select("id, latitude, longitude, location_verified").in("id", ids),
         supabase.from("public_vendors").select("*").in("id", vendorIds),
       ]);
-    if (safetyError || vendorsError) {
+    if (locationError || vendorsError) {
       console.error("Public listing metadata query failed", {
-        safetyErrorCode: safetyError?.code,
+        locationErrorCode: locationError?.code,
         vendorErrorCode: vendorsError?.code,
       });
       return {
@@ -187,13 +208,30 @@ export async function searchListings(params: SearchListingsParams) {
         page,
         totalPages: 1,
         destinations: (destinationsRes.data ?? []) as Destination[],
+        locationRequired: false,
       };
     }
 
-    const safetyMap = new Map<string, SafetyStatus>();
-    for (const status of (safetyData ?? []) as SafetyStatus[]) {
-      safetyMap.set(`${status.destination_id}:${status.category}`, status);
-    }
+    const locationMap = new Map(
+      (locationRows ?? []).map((location) => [location.id, location])
+    );
+    const safetyEntries = await Promise.all(
+      listingRowsTyped.map(async (listing) => {
+      const location = locationMap.get(listing.id);
+      const latitude = typeof location?.latitude === "number" ? location.latitude : null;
+      const longitude = typeof location?.longitude === "number" ? location.longitude : null;
+      const safety = await getLiveListingSafetyStatus({
+            id: listing.id,
+            destination_id: listing.destination_id,
+            category: listing.category,
+            latitude,
+            longitude,
+          location_verified: location?.location_verified === true,
+      });
+      return [listing.id, safety] as const;
+      })
+    );
+    const safetyMap = new Map(safetyEntries);
     const vendorMap = new Map(
       ((vendors ?? []) as PublicVendor[]).map((vendor) => [vendor.id, vendor])
     );
@@ -206,7 +244,7 @@ export async function searchListings(params: SearchListingsParams) {
         {
           ...listing,
           vendor: vendorMap.get(listing.vendor_id),
-          safety: safetyMap.get(`${listing.destination_id}:${listing.category}`) ?? null,
+          safety: safetyMap.get(listing.id) ?? null,
           distance_m: distanceMap.get(listing.id) ?? null,
         },
       ])
@@ -215,6 +253,17 @@ export async function searchListings(params: SearchListingsParams) {
     for (const id of ids) {
       const listing = itemMap.get(id);
       if (listing) orderedItems.push(listing);
+    }
+    if ((params.sort ?? "recommended") === "recommended") {
+      const safetyRank = (status: string | undefined) =>
+        status === "GO" ? 4 : status === "CAUTION" ? 3 : status === "UNAVAILABLE" ? 2 : 1;
+      orderedItems.sort(
+        (first, second) =>
+          safetyRank(second.safety?.status) - safetyRank(first.safety?.status) ||
+          Number(second.rating_avg) - Number(first.rating_avg) ||
+          Number(first.distance_m ?? Number.MAX_SAFE_INTEGER) -
+            Number(second.distance_m ?? Number.MAX_SAFE_INTEGER)
+      );
     }
     items = orderedItems;
   }
@@ -229,6 +278,7 @@ export async function searchListings(params: SearchListingsParams) {
     page,
     totalPages,
     destinations: (destinationsRes.data ?? []) as Destination[],
+    locationRequired: false,
   };
 }
 
@@ -339,10 +389,8 @@ export async function smartMatchListings(input: SmartMatchInput): Promise<{
   const { configured, items, error } = await searchListings({
     destinationId: input.destinationId,
     category: input.category,
-    latitude: input.latitude,
-    longitude: input.longitude,
-    radiusKm: input.radiusKm,
-    pageSize: 24,
+    localArea: input.localArea,
+    pageSize: 9,
   });
 
   if (!configured) {

@@ -1,5 +1,4 @@
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
 import type {
   Destination,
   ListingCategory,
@@ -32,6 +31,105 @@ export interface SafetyOperatorAsset {
   destination_id: string;
   meeting_point: string;
   vendor: Pick<PublicVendor, "business_name" | "base_location"> | null;
+}
+
+export interface ListingSafetyCoordinates {
+  id: string;
+  destination_id: string;
+  category: ListingCategory;
+  latitude: number | null;
+  longitude: number | null;
+  location_verified: boolean;
+}
+
+export async function getLiveListingSafetyStatus(
+  listing: ListingSafetyCoordinates
+): Promise<SafetyStatus> {
+  const createdAt = new Date().toISOString();
+  const base: SafetyStatus = {
+    id: `listing-live-${listing.id}`,
+    destination_id: listing.destination_id,
+    category: listing.category,
+    status: "UNAVAILABLE",
+    explanation: "Live safety could not be verified for this listing.",
+    warnings: ["No verified live listing safety result"],
+    recommended_action: "Confirm current conditions with the local operator before travel.",
+    source_id: null,
+    source_name: "Open-Meteo unavailable",
+    is_live_verified: false,
+    wind_knots: null,
+    wave_meters: null,
+    swell_meters: null,
+    water_temp_c: null,
+    observed_at: null,
+    updated_by: null,
+    created_at: createdAt,
+  };
+  if (
+    !listing.location_verified ||
+    listing.latitude === null ||
+    listing.longitude === null ||
+    !Number.isFinite(listing.latitude) ||
+    !Number.isFinite(listing.longitude)
+  ) {
+    return {
+      ...base,
+      explanation: "The listing does not have verified coordinates, so weather cannot be checked at its actual location.",
+      warnings: ["Listing coordinates are missing or unverified"],
+      recommended_action: "Ask an administrator to verify the listing location before relying on a safety status.",
+      source_name: "Verified listing coordinates unavailable",
+    };
+  }
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) {
+    return {
+      ...base,
+      explanation: "Safety rules are unavailable because the server database is not configured.",
+      warnings: ["Safety rules could not be loaded"],
+    };
+  }
+
+  const [{ data: rule, error: ruleError }, weather] = await Promise.all([
+    admin
+      .from("safety_rules")
+      .select("*")
+      .eq("category", listing.category)
+      .eq("is_active", true)
+      .maybeSingle<SafetyRule>(),
+    fetchOpenMeteoReading(listing.latitude, listing.longitude),
+  ]);
+  if (ruleError || !rule) {
+    return {
+      ...base,
+      explanation: "No active safety rule is configured for this listing category.",
+      warnings: ["Safety evaluation rule is unavailable"],
+      recommended_action: "Ask an administrator to configure the category safety rule.",
+    };
+  }
+  if (!weather.reading) {
+    return {
+      ...base,
+      explanation: weather.error ?? "Open-Meteo did not return a current reading for the listing location.",
+      warnings: ["Live weather data is unavailable"],
+    };
+  }
+
+  const evaluation = evaluateSeaConditions(weather.reading, rule, listing.category);
+  return {
+    ...base,
+    status: evaluation.status,
+    explanation: evaluation.explanation,
+    warnings: evaluation.warnings,
+    recommended_action: evaluation.recommendedAction,
+    source_name: "Open-Meteo Marine and Weather APIs",
+    is_live_verified: evaluation.status !== "UNAVAILABLE",
+    wind_knots: weather.reading.windKnots,
+    wave_meters: weather.reading.waveMeters,
+    swell_meters: weather.reading.swellMeters,
+    water_temp_c: weather.reading.waterTempC,
+    observed_at: weather.reading.observedAt,
+  };
 }
 
 function toFiniteNumber(value: unknown): number | null {
@@ -451,7 +549,7 @@ export async function syncAllDestinationsSafety(triggeredByUserId?: string) {
 }
 
 export async function getSafetyOverviewData() {
-  const supabase = await createSupabaseServerClient();
+  const supabase = createSupabaseAdminClient();
   if (!supabase) {
     return {
       configured: false,

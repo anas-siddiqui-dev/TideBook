@@ -44,6 +44,7 @@ export default async function SafetyMonitorPage() {
           <SafetyRefreshButton />
           <Link
             href="/admin/safety"
+            prefetch={false}
             className="inline-flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50"
           >
             Admin Safety Console →
@@ -86,7 +87,7 @@ export default async function SafetyMonitorPage() {
                     </p>
                   </div>
                   <Link
-                    href={`/explore?destinationId=${dest.id}`}
+                    href="/explore"
                     className="text-xs font-semibold text-teal-700 hover:underline shrink-0"
                   >
                     View trips →

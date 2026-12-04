@@ -31,7 +31,7 @@ export default async function EditListingPage({
       supabase.from("destinations").select("*").eq("is_active", true).order("name"),
       supabase
         .from("listing_availability")
-        .select("id, blocked_date, reason")
+        .select("id, blocked_date, reason, availability_status")
         .eq("listing_id", id)
         .order("blocked_date"),
     ]);

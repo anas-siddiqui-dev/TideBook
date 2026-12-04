@@ -2,21 +2,21 @@
 
 import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Search, SlidersHorizontal, Sparkles, X, Compass, LocateFixed } from "lucide-react";
+import { Search, SlidersHorizontal, Sparkles, X, Compass, LocateFixed, MapPin } from "lucide-react";
 import { ListingCard } from "@/components/listings/ListingCard";
-import { ClientLocationMap } from "@/components/location/ClientLocationMap";
 import { useToast } from "@/components/ui/ToastProvider";
 import type { MatchedListing } from "@/lib/services/matching.service";
-import type { Destination, Listing, ListingCategory } from "@/types/database";
+import type { Listing, ListingCategory } from "@/types/database";
 
 interface ExploreClientProps {
   initialItems: Listing[];
   initialTotal: number;
   initialPage: number;
   initialTotalPages: number;
-  destinations: Destination[];
   configured: boolean;
   searchError: string | null;
+  locationAvailable: boolean;
+  locationSource: "browser" | "network" | null;
 }
 
 export function ExploreClient({
@@ -24,39 +24,26 @@ export function ExploreClient({
   initialTotal,
   initialPage,
   initialTotalPages,
-  destinations,
   configured,
   searchError,
+  locationAvailable,
+  locationSource,
 }: ExploreClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { notify } = useToast();
 
   const [q, setQ] = useState(searchParams.get("q") ?? "");
-  const [destinationId, setDestinationId] = useState(
-    searchParams.get("destinationId") ?? "all"
-  );
   const [category, setCategory] = useState<ListingCategory | "all">(
     (searchParams.get("category") as ListingCategory | "all") ?? "all"
   );
-  const [safety, setSafety] = useState<"ALL" | "GO" | "CAUTION">(
-    (searchParams.get("safety") as "ALL" | "GO" | "CAUTION") ?? "ALL"
-  );
   const [guests, setGuests] = useState(searchParams.get("guests") ?? "");
+  const [minPrice, setMinPrice] = useState(searchParams.get("minPrice") ?? "");
   const [maxPrice, setMaxPrice] = useState(searchParams.get("maxPrice") ?? "");
   const [currency, setCurrency] = useState(searchParams.get("currency") ?? "");
-  const [latitude, setLatitude] = useState<number | undefined>(() => {
-    const value = Number(searchParams.get("nearLat"));
-    return searchParams.has("nearLat") && Number.isFinite(value) ? value : undefined;
-  });
-  const [longitude, setLongitude] = useState<number | undefined>(() => {
-    const value = Number(searchParams.get("nearLon"));
-    return searchParams.has("nearLon") && Number.isFinite(value) ? value : undefined;
-  });
-  const [radiusKm, setRadiusKm] = useState(searchParams.get("radiusKm") ?? "25");
-  const [mapOpen, setMapOpen] = useState(
-    searchParams.has("nearLat") && searchParams.has("nearLon")
-  );
+  const [facilities, setFacilities] = useState(searchParams.getAll("facility").join(", "));
+  const [startDate, setStartDate] = useState(searchParams.get("startDate") ?? "");
+  const [endDate, setEndDate] = useState(searchParams.get("endDate") ?? "");
   const [locating, setLocating] = useState(false);
   const [sort, setSort] = useState(searchParams.get("sort") ?? "recommended");
   const [smartMode, setSmartMode] = useState(false);
@@ -69,29 +56,36 @@ export function ExploreClient({
       notify("Currency must be a three-letter ISO code.", "error");
       return;
     }
-    if (maxPrice && !/^[A-Za-z]{3}$/.test(currency.trim())) {
-      notify("Enter a three-letter currency code for the maximum price.", "error");
+    if ((minPrice || maxPrice) && !/^[A-Za-z]{3}$/.test(currency.trim())) {
+      notify("Enter a three-letter currency code for the budget.", "error");
+      return;
+    }
+    if (Boolean(startDate) !== Boolean(endDate)) {
+      notify("Choose both the start and end dates.", "error");
+      return;
+    }
+    if (minPrice && maxPrice && Number(minPrice) > Number(maxPrice)) {
+      notify("Minimum budget cannot exceed maximum budget.", "error");
       return;
     }
     setSmartMode(false);
     setSmartResults(null);
     const params = new URLSearchParams();
     if (q.trim()) params.set("q", q.trim());
-    if (destinationId !== "all") params.set("destinationId", destinationId);
     if (category !== "all") params.set("category", category);
-    if (safety !== "ALL") params.set("safety", safety);
     if (guests) params.set("guests", guests);
+    if (minPrice) params.set("minPrice", minPrice);
     if (maxPrice) {
       params.set("maxPrice", maxPrice);
     }
     if (/^[A-Za-z]{3}$/.test(currency.trim())) {
       params.set("currency", currency.trim().toUpperCase());
     }
-    if (latitude !== undefined && longitude !== undefined) {
-      params.set("nearLat", String(latitude));
-      params.set("nearLon", String(longitude));
-      params.set("radiusKm", radiusKm);
+    for (const facility of facilities.split(",").map((value) => value.trim()).filter(Boolean)) {
+      params.append("facility", facility);
     }
+    if (startDate) params.set("startDate", startDate);
+    if (endDate) params.set("endDate", endDate);
     if (sort !== "recommended") params.set("sort", sort);
     if (nextPage > 1) params.set("page", String(nextPage));
     router.push(`/explore?${params.toString()}`);
@@ -99,15 +93,14 @@ export function ExploreClient({
 
   const clearFilters = () => {
     setQ("");
-    setDestinationId("all");
     setCategory("all");
-    setSafety("ALL");
     setGuests("");
+    setMinPrice("");
     setMaxPrice("");
     setCurrency("");
-    setLatitude(undefined);
-    setLongitude(undefined);
-    setRadiusKm("25");
+    setFacilities("");
+    setStartDate("");
+    setEndDate("");
     setSort("recommended");
     setSmartMode(false);
     setSmartResults(null);
@@ -122,16 +115,12 @@ export function ExploreClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           intentText: q,
-          destinationId,
           category,
           guests: guests ? Number(guests) : undefined,
           maxBudget: maxPrice ? Number(maxPrice) : undefined,
           currency: /^[A-Za-z]{3}$/.test(currency.trim())
             ? currency.trim().toUpperCase()
             : undefined,
-          latitude,
-          longitude,
-          radiusKm: latitude !== undefined && longitude !== undefined ? Number(radiusKm) : undefined,
         }),
       });
       const data = await res.json();
@@ -156,24 +145,44 @@ export function ExploreClient({
   };
 
   const displayedItems = smartMode && smartResults ? smartResults : initialItems;
-  const selectedDestination = destinations.find((destination) => destination.id === destinationId);
-  const mapLatitude = latitude ?? selectedDestination?.latitude ?? destinations[0]?.latitude ?? 0;
-  const mapLongitude = longitude ?? selectedDestination?.longitude ?? destinations[0]?.longitude ?? 0;
-
-  const locateCustomer = () => {
+  const locateCustomer = async () => {
     if (!navigator.geolocation) {
-      notify("Location access is not available in this browser.", "error");
+      notify("Location is unavailable. TideBook will use a saved or trusted approximate area, if available.", "error");
       return;
     }
     setLocating(true);
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setLatitude(Number(position.coords.latitude.toFixed(6)));
-        setLongitude(Number(position.coords.longitude.toFixed(6)));
+      async (position) => {
+        try {
+          const response = await fetch("/api/customer-location", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+            }),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            notify(
+              data.error ||
+                "Could not save your location. TideBook will use a saved or approximate area, if available.",
+              "error"
+            );
+          } else {
+            notify("Your local area is set. Precise coordinates are not shown to vendors.", "success");
+          }
+          router.refresh();
+        } catch {
+          notify("Could not save your location. Try again when your connection is available.", "error");
+        }
         setLocating(false);
       },
       () => {
-        notify("Could not read your location. Choose a point on the map instead.", "error");
+        notify(
+          "Location permission was denied or unavailable. TideBook will use a previously saved or trusted approximate area; without one, listings remain hidden.",
+          "error"
+        );
         setLocating(false);
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
@@ -190,32 +199,18 @@ export function ExploreClient({
         }}
         className="rounded-3xl border border-slate-200 bg-white p-4 sm:p-5 shadow-sm space-y-4"
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div className="lg:col-span-2 relative">
             <Search className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
             <input
               type="text"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search destination, vessel, or trip vibe..."
+              placeholder="Search nearby listings..."
               aria-label="Search listings"
               className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
             />
           </div>
-
-          <select
-            value={destinationId}
-            onChange={(e) => setDestinationId(e.target.value)}
-            aria-label="Filter by destination"
-            className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
-          >
-            <option value="all">All destinations</option>
-            {destinations.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
 
           <select
             value={category}
@@ -228,17 +223,6 @@ export function ExploreClient({
             <option value="boat">Boats</option>
             <option value="jet_ski">Jet Skis</option>
             <option value="coastal_gear">Coastal Gear</option>
-          </select>
-
-          <select
-            value={safety}
-            onChange={(e) => setSafety(e.target.value as "ALL" | "GO" | "CAUTION")}
-            aria-label="Filter by sea gate status"
-            className="h-11 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm focus:border-teal-600 focus:bg-white focus:outline-none"
-          >
-            <option value="ALL">Any Sea Gate</option>
-            <option value="GO">GO conditions only</option>
-            <option value="CAUTION">GO + CAUTION</option>
           </select>
 
           <select
@@ -271,13 +255,22 @@ export function ExploreClient({
               />
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-600">
-              <span>Max price:</span>
+              <span>Budget:</span>
               <input
                 type="number"
-                min={10}
+                min={0}
+                value={minPrice}
+                onChange={(e) => setMinPrice(e.target.value)}
+                placeholder="Min"
+                aria-label={`Minimum price${currency ? ` in ${currency}` : ""}`}
+                className="h-9 w-20 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs"
+              />
+              <input
+                type="number"
+                min={0}
                 value={maxPrice}
                 onChange={(e) => setMaxPrice(e.target.value)}
-                placeholder="Any"
+                placeholder="Max"
                 aria-label={`Maximum price${currency ? ` in ${currency}` : ""}`}
                 className="h-9 w-20 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs"
               />
@@ -295,8 +288,41 @@ export function ExploreClient({
               </label>
             </div>
             <p className="text-[11px] text-slate-500">
-              Price sorting is grouped by currency. Budgets require a matching ISO code; no FX conversion is applied.
+              Listings keep their local currency. Enter a three-letter ISO code for budget filters; no FX conversion is applied.
             </p>
+          </div>
+
+          <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-4">
+            <label className="space-y-1 text-xs text-slate-600">
+              <span>Facilities (comma-separated)</span>
+              <input
+                value={facilities}
+                onChange={(event) => setFacilities(event.target.value)}
+                placeholder="Fresh water, BBQ"
+                aria-label="Filter by facilities"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-xs text-slate-600">
+              <span>Available from</span>
+              <input
+                type="date"
+                value={startDate}
+                onChange={(event) => setStartDate(event.target.value)}
+                aria-label="Availability start date"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs"
+              />
+            </label>
+            <label className="space-y-1 text-xs text-slate-600">
+              <span>Available through</span>
+              <input
+                type="date"
+                value={endDate}
+                onChange={(event) => setEndDate(event.target.value)}
+                aria-label="Availability end date"
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs"
+              />
+            </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -311,7 +337,7 @@ export function ExploreClient({
             <button
               type="button"
               onClick={runSmartMatch}
-              disabled={loadingSmart}
+              disabled={loadingSmart || !locationAvailable}
               className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-teal-600 px-4 text-xs font-semibold text-white hover:bg-teal-700 cursor-pointer disabled:opacity-50"
             >
               <Sparkles className="h-3.5 w-3.5" />
@@ -326,65 +352,23 @@ export function ExploreClient({
           </div>
         </div>
 
-        <details
-          open={mapOpen}
-          onToggle={(event) => setMapOpen(event.currentTarget.open)}
-          className="rounded-2xl border border-slate-200 p-3"
-        >
-          <summary className="cursor-pointer text-xs font-semibold text-slate-700">
-            Search by map radius (optional)
-          </summary>
-          {mapOpen && <div className="mt-3 space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={locateCustomer}
-                disabled={locating}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"
-              >
-                <LocateFixed className="h-3.5 w-3.5" />
-                {locating ? "Locating..." : "Use my location"}
-              </button>
-              <label className="flex items-center gap-2 text-xs text-slate-600">
-                Radius
-                <select
-                  value={radiusKm}
-                  onChange={(event) => setRadiusKm(event.target.value)}
-                  className="h-9 rounded-lg border border-slate-200 bg-slate-50 px-2"
-                >
-                  {[5, 10, 25, 50, 100, 250, 500].map((radius) => (
-                    <option key={radius} value={radius}>{radius} km</option>
-                  ))}
-                </select>
-              </label>
-              {latitude !== undefined && longitude !== undefined && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLatitude(undefined);
-                    setLongitude(undefined);
-                  }}
-                  className="h-9 rounded-lg px-3 text-xs font-semibold text-slate-600 hover:bg-slate-100"
-                >
-                  Clear map point
-                </button>
-              )}
-            </div>
-            <ClientLocationMap
-              latitude={mapLatitude}
-              longitude={mapLongitude}
-              label="Choose a search center on the map"
-              height={240}
-              onChange={(nextLatitude, nextLongitude) => {
-                setLatitude(Number(nextLatitude.toFixed(6)));
-                setLongitude(Number(nextLongitude.toFixed(6)));
-              }}
-            />
-            <p className="text-xs text-slate-500">
-              Your current location is used only for this search and is not saved. Radius search only includes operator locations reviewed by TideBook.
-            </p>
-          </div>}
-        </details>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+          <p className="flex items-center gap-2 text-xs text-slate-600" aria-live="polite">
+            <MapPin className="h-4 w-4 text-teal-700" />
+            {locationAvailable
+              ? `Showing nearby listings using ${locationSource === "browser" ? "your saved device area" : "an approximate network area"}. Coordinates stay private.`
+              : "Location is required. If GPS is denied, TideBook uses a saved area or trusted network estimate; otherwise no listings are shown."}
+          </p>
+          <button
+            type="button"
+            onClick={locateCustomer}
+            disabled={locating}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"
+          >
+            <LocateFixed className="h-3.5 w-3.5" />
+            {locating ? "Locating..." : "Use my location"}
+          </button>
+        </div>
       </form>
 
       {/* Result Summary */}
@@ -428,13 +412,17 @@ export function ExploreClient({
             {searchError
               ? "Marketplace temporarily unavailable"
               : configured
+              ? locationAvailable
                 ? "No trips match those filters"
+                : "Set your local area to explore"
                 : "Database not connected"}
           </h2>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
             {searchError ||
               (configured
-                ? "Try clearing filters, expanding your guest capacity, or switching Sea Gate filter to Any."
+                ? locationAvailable
+                  ? "Try clearing filters or adjusting your guest capacity, budget, facilities, or dates."
+                  : "Use device location or configure a trusted network location provider. TideBook will not fall back to worldwide listings."
                 : "Configure Supabase environment variables to search live database listings.")}
           </p>
           <button

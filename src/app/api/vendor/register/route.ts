@@ -97,6 +97,19 @@ export async function POST(request: Request) {
     });
   }
 
+  await dispatchNotification({
+    recipientId: auth.userId,
+    type: "system",
+    title: "Welcome to TideBook Operator Portal",
+    body:
+      initialStatus === "pending"
+        ? `Your operator profile for ${vendor.business_name} was submitted and is awaiting admin review.`
+        : `Your operator profile for ${vendor.business_name} is active.`,
+    actionUrl: "/vendor",
+    sendEmail: true,
+    recipientEmail: vendor.contact_email,
+  });
+
   return NextResponse.json({ vendor }, { status: 201 });
 }
 

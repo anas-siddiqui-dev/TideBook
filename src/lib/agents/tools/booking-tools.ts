@@ -5,6 +5,9 @@
 // ============================================================================
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { createGuidedBooking } from "@/lib/services/booking.service";
+import { getListingDetailByIdOrSlug } from "@/lib/services/listing.service";
+import { searchListings } from "@/lib/services/matching.service";
+import type { LocalSearchArea } from "@/lib/services/customer-location.service";
 import type { CreateBookingInput } from "@/lib/validators/booking";
 
 export const bookingAgentToolDeclarations = [
@@ -105,6 +108,7 @@ export interface BookingToolContext {
   userName: string;
   confirmationGranted: boolean;
   pendingActionId?: string;
+  localArea: LocalSearchArea | null;
 }
 
 export async function runBookingTool(
@@ -114,6 +118,7 @@ export async function runBookingTool(
 ): Promise<{ result: unknown; error?: string; requiresConfirmation?: boolean }> {
   const admin = createSupabaseAdminClient();
   if (!admin) return { result: null, error: "Database not configured" };
+  if (!ctx.localArea) return { result: null, error: "Set your current local area before using booking tools." };
 
   try {
     switch (toolName) {
@@ -135,62 +140,26 @@ export async function runBookingTool(
         ) {
           return { result: null, error: "Use a non-negative maximum price and its ISO currency code." };
         }
-        let q = admin
-          .from("public_listings")
-          .select(
-            "id, title, category, price_amount, price_unit, currency, capacity, description, destination_id, vendor_id, country_code, locality, time_zone"
-          )
-          .eq("is_available", true)
-          .limit(6);
-
-        if (args.destination_id) q = q.eq("destination_id", String(args.destination_id));
-        if (
-          args.category &&
-          ["boat", "beach_hut", "jet_ski", "coastal_gear"].includes(String(args.category))
-        ) {
-          q = q.eq("category", String(args.category));
-        }
-        if (requestedGuests !== undefined) q = q.gte("capacity", requestedGuests);
-        if (maxPrice !== undefined) {
-          q = q.eq("currency", String(args.currency).toUpperCase()).lte("price_amount", maxPrice);
-        }
-        if (typeof args.query === "string" && args.query.trim()) {
-          q = q.ilike("title", `%${args.query.trim().slice(0, 100)}%`);
-        }
-
-        const { data, error } = await q;
-        if (error) return { result: null, error: error.message };
-        const rows = data ?? [];
-        const vendorIds = [...new Set(rows.map((listing) => listing.vendor_id))];
-        const destinationIds = [...new Set(rows.map((listing) => listing.destination_id))];
-        const [{ data: vendors }, { data: safetyRows }] = await Promise.all([
-          vendorIds.length
-            ? admin.from("public_vendors").select("*").in("id", vendorIds)
-            : Promise.resolve({ data: [] }),
-          destinationIds.length
-            ? admin
-                .from("current_safety_statuses")
-                .select("*")
-                .in("destination_id", destinationIds)
-            : Promise.resolve({ data: [] }),
-        ]);
-        if ((vendorIds.length && !vendors) || (destinationIds.length && !safetyRows)) {
-          return { result: null, error: "Could not load safe listing details." };
-        }
-        const vendorMap = new Map((vendors ?? []).map((vendor) => [vendor.id, vendor]));
-        const safetyMap = new Map(
-          (safetyRows ?? []).map((status) => [`${status.destination_id}:${status.category}`, status])
-        );
+        const category =
+          args.category && ["boat", "beach_hut", "jet_ski", "coastal_gear"].includes(String(args.category))
+            ? String(args.category) as "boat" | "beach_hut" | "jet_ski" | "coastal_gear"
+            : "all";
+        const nearby = await searchListings({
+          localArea: ctx.localArea,
+          query: typeof args.query === "string" ? args.query.trim().slice(0, 100) : undefined,
+          destinationId: typeof args.destination_id === "string" ? args.destination_id : undefined,
+          category,
+          guests: requestedGuests,
+          maxPrice,
+          currency: typeof args.currency === "string" ? args.currency : undefined,
+          pageSize: 24,
+        });
+        if (nearby.error) return { result: null, error: nearby.error };
+        if (!nearby.configured) return { result: null, error: "Database not configured." };
+        const rows = nearby.items.slice(0, 6);
         return {
           result: {
-            listings: rows.map((listing) => ({
-              ...listing,
-              vendor: vendorMap.get(listing.vendor_id) ?? null,
-              safety: safetyMap.get(`${listing.destination_id}:${listing.category}`) ?? {
-                status: "UNAVAILABLE",
-                is_live_verified: false,
-              },
-            })),
+            listings: rows,
             count: rows.length,
           },
         };
@@ -206,13 +175,8 @@ export async function runBookingTool(
         ) {
           return { result: null, error: "Use a real trip date in YYYY-MM-DD format." };
         }
-        const { data: listing } = await admin
-          .from("public_listings")
-          .select("id")
-          .eq("id", String(args.listing_id))
-          .eq("is_available", true)
-          .maybeSingle();
-        if (!listing) return { result: null, error: "Listing not found or unavailable." };
+        const detail = await getListingDetailByIdOrSlug(String(args.listing_id), ctx.localArea);
+        if (!detail.listing) return { result: null, error: "Listing not found in your local area." };
         const { data: blocked } = await admin
           .from("listing_availability")
           .select("blocked_date, reason")
@@ -231,38 +195,30 @@ export async function runBookingTool(
       }
 
       case "get_listing_detail": {
-        const { data, error } = await admin
-          .from("public_listings")
-          .select("*, destination:destinations(*)")
-          .eq("id", String(args.listing_id))
-          .maybeSingle();
-
-        if (error) return { result: null, error: error.message };
-        if (!data) return { result: null, error: "Listing not found" };
-        const [{ data: vendor }, { data: safety }] = await Promise.all([
-          admin.from("public_vendors").select("*").eq("id", data.vendor_id).maybeSingle(),
-          admin
-            .from("current_safety_statuses")
-            .select("*")
-            .eq("destination_id", data.destination_id)
-            .eq("category", data.category)
-            .maybeSingle(),
-        ]);
-        return { result: { ...data, vendor, safety: safety ?? null } };
+        const detail = await getListingDetailByIdOrSlug(String(args.listing_id), ctx.localArea);
+        if (!detail.listing) return { result: null, error: "Listing not found in your local area." };
+        return { result: detail.listing };
       }
 
       case "get_safety_for_booking": {
-        const { data } = await admin
-          .from("current_safety_statuses")
-          .select("status, explanation, recommended_action, wind_knots, wave_meters, is_live_verified, source_name, created_at")
-          .eq("destination_id", String(args.destination_id))
-          .eq("category", String(args.category))
-          .maybeSingle();
+        const nearby = await searchListings({
+          localArea: ctx.localArea,
+          destinationId: String(args.destination_id),
+          category: String(args.category) as "boat" | "beach_hut" | "jet_ski" | "coastal_gear",
+          pageSize: 24,
+        });
+        if (nearby.error) return { result: null, error: nearby.error };
 
         return {
-          result: data ?? {
+          result: nearby.items.length
+            ? nearby.items.map((listing) => ({
+                listing_id: listing.id,
+                title: listing.title,
+                safety: listing.safety,
+              }))
+            : {
             status: "UNAVAILABLE",
-            explanation: "No live safety data available.",
+            explanation: "No matching listing is available in your local area; no distant status was retrieved.",
             is_live_verified: false,
           },
         };
@@ -330,7 +286,8 @@ export async function runBookingTool(
           ctx.userId,
           ctx.userEmail,
           ctx.userName,
-          input
+          input,
+          ctx.localArea
         );
 
         if (!result.ok) {

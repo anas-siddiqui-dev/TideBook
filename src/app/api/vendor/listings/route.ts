@@ -36,14 +36,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Supabase service role not configured" }, { status: 503 });
   }
 
-  const { data: approvalSetting } = await admin
-    .from("platform_settings")
-    .select("value")
-    .eq("key", "require_listing_approval")
+  const { data: destination, error: destinationError } = await admin
+    .from("destinations")
+    .select("is_active")
+    .eq("id", parsed.data.destination_id)
     .maybeSingle();
 
-  const requireApproval = approvalSetting?.value !== false;
-  const approvalStatus = requireApproval ? "pending" : "approved";
+  if (destinationError) {
+    return NextResponse.json({ error: "Could not verify the listing destination." }, { status: 503 });
+  }
+  if (!destination?.is_active) {
+    return NextResponse.json({ error: "Select an existing active destination." }, { status: 400 });
+  }
+
+  const approvalStatus =
+    auth.context.profile.role === "admin" ? "approved" : "pending";
   const slug = `${slugify(parsed.data.title)}-${Date.now().toString(36).slice(-5)}`;
 
   const { data: listing, error } = await admin
@@ -94,6 +101,22 @@ export async function POST(request: Request) {
       });
     }
   }
+
+  await dispatchNotification({
+    recipientId: auth.context.userId,
+    type: "system",
+    title:
+      approvalStatus === "pending"
+        ? `Listing submitted for review: ${listing.title}`
+        : `Listing is live: ${listing.title}`,
+    body:
+      approvalStatus === "pending"
+        ? `Your listing was submitted and is under admin review. It will not appear in public search until approved.`
+        : `Your listing was created and is approved for customer requests.`,
+    actionUrl: `/vendor/listings/${listing.id}/edit`,
+    sendEmail: true,
+    recipientEmail: vendor.contact_email,
+  });
 
   return NextResponse.json({ listing }, { status: 201 });
 }

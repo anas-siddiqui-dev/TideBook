@@ -13,6 +13,16 @@ export type BookingStatus =
   | "completed";
 export type RequestType = "booking" | "enquiry";
 
+export interface BookingStatusHistory {
+  id: string;
+  booking_id: string;
+  previous_status: BookingStatus | null;
+  status: BookingStatus;
+  changed_by: string | null;
+  note: string | null;
+  created_at: string;
+}
+
 export interface Profile {
   id: string;
   email: string;
@@ -230,6 +240,7 @@ export interface Booking {
   destination?: Destination;
   vendor?: Vendor | PublicVendor;
   customer?: Pick<Profile, "id" | "full_name" | "email" | "phone" | "experience_level">;
+  status_history?: BookingStatusHistory[];
 }
 
 export interface NotificationItem {

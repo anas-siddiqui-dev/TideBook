@@ -38,9 +38,18 @@ export const listingSchema = z.object({
   { message: "Enter both location coordinates or leave both blank", path: ["latitude"] }
 );
 
+export function isValidCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 export const availabilityBlockSchema = z.object({
-  blocked_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD date format"),
+  blocked_date: z
+    .string()
+    .refine(isValidCalendarDate, "Choose a real calendar date in YYYY-MM-DD format"),
   reason: z.string().trim().min(2).max(140).default("Operator unavailable"),
+  availability_status: z.enum(["available", "blocked"]).default("blocked"),
 });
 
 export const ALLOWED_IMAGE_MIME_TYPES = [

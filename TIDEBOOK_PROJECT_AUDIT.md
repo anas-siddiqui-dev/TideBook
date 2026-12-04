@@ -4,22 +4,26 @@ Audit date: 2026-11-30
 
 ## Current verification (2026-11-30)
 
-The latest local checks and a live telemetry sync were run against the current worktree:
+Checks run against the latest worktree:
 
-- `npm run typecheck`: PASS with `NODE_OPTIONS=--max-old-space-size=4096`; the default Node heap ran out of memory once.
-- ESLint on all changed source and test files: PASS. Repository-wide lint may still be blocked by the generated `next-env.d.ts` reference noted below.
-- `npm test -- --run`: PASS, 44 tests across 5 unit suites.
-- `npm run build`: PASS; Next.js generated 30 pages and completed the production build.
-- Playwright: PASS, 36 tests across desktop Chromium and Pixel 7 profiles when run sequentially. A two-worker attempt had two transient legal-page timeouts; the sequential rerun passed.
-- `/api/health` on the local production server returned HTTP 200 with `dbReachable=true`; Supabase service role, Gemini, and OpenRouter were configured. Stripe and Resend remain unconfigured.
-- `POST /api/safety/refresh` completed with `ok=true`, `syncedCount=12`, and `failedCount=0`. The Sea Gate subsequently rendered live wind, wave, swell, and water-temperature values from the stored readings.
-- Gemini/OpenRouter configuration is present, but live agent generation was not tested.
+- `npm run typecheck`: PASS.
+- `npm run lint`: PASS.
+- `npm test`: PASS; 84 tests after the final booking-continuity test was added.
+- `npm run build`: PASS before the final 50 km GPS/network consistency adjustment; rerun before release.
+- `npm run test:e2e -- --workers=1` on isolated port 3137: PASS, 42 tests across desktop Chromium and Pixel 7 profiles. The follow-up geolocation-denial E2E test still needs a final run.
+- `npm audit --omit=dev`: PASS, 0 production dependency vulnerabilities.
+- `git diff --check`: PASS before the final test and service edits; rerun before release.
+- Location, API, listing-safety, migration-contract, and booking tests use mocked locations/services or static SQL inspection. They are not live Supabase/PostGIS tests.
+- No migration was applied and no production data was intentionally changed.
+- `.env.local` has Supabase public/service credentials and Gemini/OpenRouter keys configured. `CUSTOMER_LOCATION_SECRET` is absent, so the server falls back to the service-role secret. `CUSTOMER_GEOLOCATION_PROVIDER` is absent; production browser-location updates require Vercel or Cloudflare geolocation configuration.
+- `RESEND_API_KEY` and `NOTIFICATION_FROM_EMAIL` are absent. Email delivery was not tested and is not configured in this environment.
+- Earlier audit work recorded a successful live telemetry refresh; the new listing-coordinate weather path and local booking transaction have not been verified against live database records.
 
-These checks do not prove production readiness. Authenticated vendor ownership actions, payment, mail, storage, deployment, AI generation, AIS vessel tracking, and real-device PWA workflows remain unverified. Existing unrelated worktree changes (including the deleted `README.md`) were left untouched.
+These results do not prove production readiness. Authenticated vendor/customer actions, migration 010, email, deployment, live agent tool loops, and real-device PWA workflows remain unverified.
 
 ## 1. Overall project status
 
-**Overall verified completion: approximately 58% (previous high-level estimate; not recalculated).**
+**Overall verified completion: approximately 55%.** This estimate credits code and locally tested behavior, but discounts database features whose migrations are unapplied, live account workflows that were not run, and external services without evidence.
 
 TideBook has a substantial Next.js UI, database migrations, safety calculations, vendor/admin surfaces, PWA shell, tests, and a server-side agent tool architecture. Live Supabase connectivity and telemetry ingestion now work locally, but authenticated workflows and deployment readiness remain incomplete.
 
@@ -32,13 +36,13 @@ TideBook has a substantial Next.js UI, database migrations, safety calculations,
 | Phase | Status | Evidence |
 |---|---|---|
 | 1. Repository inspection and product scope | COMPLETE | The repository contains the full travel/safety/booking scope and public/vendor/admin route groups. |
-| 2. Next.js foundation and tooling | COMPLETE | Next.js 15, React 19, TypeScript, ESLint, Vitest, and Playwright are configured. Production build, typecheck, lint, unit tests, and E2E pass. |
-| 3. Supabase database, schema, RLS, and backend services | PARTIALLY COMPLETE | Migrations `001` through `006` exist. The local database is reachable and the live telemetry tables/source/rules accepted writes; applied migration history and live RLS behavior still need direct verification. |
-| 4. Customer discovery, safety, and booking | PARTIALLY COMPLETE | Customer discovery, safety pages, booking APIs, and booking UI exist. Open-Meteo sync and safety-status persistence were live-verified; authenticated customer booking behavior remains unverified. |
-| 5. Vendor operator portal | PARTIALLY COMPLETE | Existing vendor pages remain, with a new `/provider` dashboard and owner-checked availability endpoint. Unauthenticated route/API behavior passed E2E; authenticated owner/non-owner mutation tests remain outstanding. |
-| 6. Secure admin dashboard | PARTIALLY COMPLETE | Admin pages and role-protected APIs exist. Live admin authorization, role assignment, and moderation workflows are unverified. Direct database booking/listing risks found during audit have mitigations added but require migration application. |
-| 7. PWA and mobile optimization | PARTIALLY COMPLETE | Manifest, service worker, offline page, mobile navigation, install instructions, and 192px/512px icons now exist. Android real-device install/installability and offline behavior are not verified. |
-| 8. Verification, tests, and browser checks | PARTIALLY COMPLETE | Unit, build, lint, typecheck, and desktop/mobile Playwright checks pass. Live database, credentialed auth, image storage, Gemini tool calling, and external API integration remain blocked. |
+| 2. Next.js foundation and tooling | COMPLETE | Next.js 15, React 19, TypeScript, ESLint, Vitest, and Playwright are configured. Typecheck, lint, unit tests, build, and isolated desktop/mobile E2E checks pass. |
+| 3. Supabase database, schema, RLS, and backend services | PARTIALLY COMPLETE | Migrations `001`–`010` are present, including global locations and local search. Migrations 009/010 and the local-search/RLS contract have not been applied or verified against PostGIS/Supabase. |
+| 4. Customer discovery, safety, and booking | PARTIALLY COMPLETE | Local-only search, listing-coordinate safety checks, and booking guards are implemented. Mocked tests pass; no separate authenticated customer/vendor booking was performed. |
+| 5. Vendor operator portal | PARTIALLY COMPLETE | Vendor registration/listing/availability pages and ownership checks exist. Admin approval and booking status flows are implemented but authenticated end-to-end operation is unverified. |
+| 6. Secure admin dashboard | PARTIALLY COMPLETE | Admin pages and moderation routes exist. Admin authorization and moderation against a live Supabase account remain unverified. |
+| 7. PWA and mobile optimization | PARTIALLY COMPLETE | Manifest, service worker, offline page, mobile navigation, install instructions, and icons exist. Browser mobile viewport tests pass; Android real-device install and offline behavior are not verified. |
+| 8. Verification, tests, and browser checks | PARTIALLY COMPLETE | Local automated checks pass. SQL execution, credentialed auth, live email, live Gemini tool calls, browser console/network inspection against authenticated workflows, and device checks remain outstanding. |
 
 ## 3. Completed features
 
@@ -57,11 +61,20 @@ TideBook has a substantial Next.js UI, database migrations, safety calculations,
 - Browser verification for public pages and missing-credential setup states.
 - Live telemetry refresh with Open-Meteo Marine and weather data, plus a Sea Gate refresh control.
 - Provider workspace for existing vendor-owned listings and incoming bookings.
+- Signed, rounded customer local-area cookie; browser location consent flow; trusted network fallback; no caller-controlled destination/coordinate override in the main search API.
+- Local marketplace search code with listing currency, capacity, facility, date, and location filters; verified listing coordinates or a verified vendor service area are required by the new RPC.
+- Local listing detail, saved listing, booking, and agent access checks.
+- Listing-coordinate weather evaluation; missing/unverified coordinates or safety rules remain `UNAVAILABLE`.
+- Booking status history schema and customer timeline code, plus vendor-date timezone handling.
+- New mocked unit coverage for location fallback, API bypass, booking local scope, currency forwarding, listing-specific weather coordinates, and static migration contracts.
 
 ## 4. Incomplete features
 
-- Local Supabase connectivity and telemetry persistence are verified, but exact migration history and general RLS workflows remain unverified.
+- Local Supabase credentials exist, but migration history, RLS workflows, and migration 010 execution remain unverified.
+- Local search cannot be considered operational until migration 010 is applied; RPC tests inspect SQL text rather than running PostGIS.
+- Production geolocation provider configuration is missing. In production, browser coordinate updates return 503 without trusted Vercel/Cloudflare location headers.
 - Gemini and OpenRouter are configured, but provider calls and multi-turn tool loops remain unverified.
+- Resend email delivery is unavailable because `RESEND_API_KEY` and `NOTIFICATION_FROM_EMAIL` are unset.
 - No Google Cloud project evidence.
 - No verified travel itinerary persistence workflow.
 - No verified official travel-advisory source integration.
@@ -77,9 +90,9 @@ TideBook has a substantial Next.js UI, database migrations, safety calculations,
 
 ## 5. Broken or not yet proven features
 
-No application assertion failures remain in the final browser suite. The following are blocked rather than demonstrated as broken:
+Automated application checks pass, but the following database-backed features remain blocked or unverified:
 
-- Database-backed search and empty/loading states.
+- Database-backed local search and direct Supabase location enforcement. Migration 010 is unapplied; before it is applied, migration 009 still grants public access to `public_listings` and the broad `search_public_listings` RPC.
 - Authentication callbacks and protected routes with real credentials.
 - Vendor record ownership and listing image uploads.
 - Admin-only write operations.
@@ -98,11 +111,15 @@ The security review identified and/or mitigated the following issues:
 | 1 | HIGH | supabase/migrations/002_rls.sql | 209-220 | Direct booking inserts/updates bypass server validation and allow arbitrary immutable and status fields to be changed. | 10/10 |
 | 2 | MEDIUM | supabase/migrations/002_rls.sql | 91-106 | Vendors can directly update every listing column, including moderation fields. | 9/10 |
 | 3 | MEDIUM | src/app/api/agents/route.ts | 50-52; src/lib/agents/tools/booking-tools.ts | Booking confirmation previously trusted a caller-controlled JSON boolean. This was hardened to require a server pending-action ID and exact payload match. | 9/10 |
+| 4 | HIGH until migration 010 is applied | supabase/migrations/009_global_locations.sql; supabase/migrations/010_karachi_beach_hut_booking.sql | 009 grants public listing reads and a broad proximity search; 010 revokes those grants and adds a service-role local search. | The new app routes enforce local areas, but direct Supabase access can bypass them until 010 is applied. The change is still unapplied and was not tested against a database. |
 
 The new `006_agent_security_hardening.sql` migration adds server triggers for listing moderation and immutable booking fields. It must be applied before database security can be considered verified.
 
+Migration 010 additionally revokes direct access to the public listings view and prior global search RPC, then grants the new local-search RPC only to `service_role`. It also caps a vendor service-area match by the request's 50 km local radius. This is a migration-file change only; it has not been applied.
+
 Additional controls needed:
 - Apply and test migration 004, 005, and 006.
+- Review/apply migrations 009 and 010 in a controlled non-production database first; test direct anon/authenticated access and service-area boundary behavior.
 - Convert booking mutations fully to SECURITY DEFINER RPCs or server-only admin operations.
 - Restrict migration 005 pending-action direct RLS writes; current policies allow owner self-management.
 - Add rate limiting and request-size limits to `/api/agents`.
@@ -114,19 +131,19 @@ Additional controls needed:
 
 **PARTIALLY IMPLEMENTED**
 
-Gemini remains the primary provider, with the OpenRouter `openrouter/free` model router as a server-side fallback. Both providers use the same TideBook tools. The adapter and tool-call mapping pass local tests, but no live Gemini/OpenRouter call or real database tool result was executed. The itinerary persistence migration exists, but no user-facing save-itinerary workflow was verified.
+Gemini remains the primary provider, with the OpenRouter `openrouter/free` model router as a server-side fallback. Local travel tools now receive signed request-local context and query only local search results. The adapter and local code compile; mocked route tests pass, but no live Gemini/OpenRouter call or real database tool result was executed. The itinerary persistence migration exists, but no user-facing save-itinerary workflow was verified.
 
 ### AI Safety Intelligence Agent
 
 **PARTIALLY IMPLEMENTED**
 
-The safety tools retrieve database rules/status/history and call Open-Meteo. The no-data path correctly uses UNAVAILABLE. The live public safety-sync path was verified, but the AI safety-agent tool-call path was not. Official travel-advisory retrieval has no implemented verified source.
+The safety tools retrieve database rules/status/history and call Open-Meteo. Listing safety now uses verified listing coordinates; tests mock the weather responses and confirm coordinates, and no-data paths correctly use UNAVAILABLE. The live public safety-sync path was previously verified, but the listing-specific live call and AI safety-agent tool-call path were not. Official travel-advisory retrieval has no implemented verified source.
 
 ### AI Booking Assistant
 
 **PARTIALLY IMPLEMENTED**
 
-The assistant has real listing, availability, safety, and booking tools. It now requires a server pending-action record and exact detail matching. Gemini remains primary and OpenRouter fallback code is implemented; neither provider was live-tested. Successful database booking creation was not verified. Direct `confirmationGranted` alone is no longer sufficient.
+The assistant has listing, availability, safety, and booking tools constrained by local-area checks. It requires a server pending-action record and exact detail matching. Gemini remains primary and OpenRouter fallback code is implemented; neither provider was live-tested. Mocked customer booking tests exercise local-scope checking and creation flow, but successful database booking creation was not verified. Direct `confirmationGranted` alone is not sufficient.
 
 ### Agent logging
 

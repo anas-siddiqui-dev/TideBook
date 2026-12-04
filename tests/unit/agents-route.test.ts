@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   getCurrentAuthContext: vi.fn(),
@@ -54,6 +54,7 @@ vi.mock("@/lib/agents/tools/booking-tools", () => ({
 }));
 
 import { POST } from "@/app/api/agents/route";
+import { createSignedLocationToken } from "@/lib/services/customer-location.service";
 
 const travelRequest = {
   agentType: "travel_planner",
@@ -61,9 +62,15 @@ const travelRequest = {
 };
 
 function request(body: BodyInit | null, headers: HeadersInit = {}) {
+  const token = createSignedLocationToken(24.8607, 66.975);
+  if (!token) throw new Error("Agent test location token could not be created.");
   return new Request("http://localhost/api/agents", {
     method: "POST",
-    headers: { "content-type": "application/json", ...headers },
+    headers: {
+      "content-type": "application/json",
+      cookie: `tidebook_local_area=${encodeURIComponent(token)}`,
+      ...headers,
+    },
     body,
   });
 }
@@ -78,6 +85,7 @@ function authContext(userId: string) {
 }
 
 beforeEach(() => {
+  vi.stubEnv("CUSTOMER_LOCATION_SECRET", "agent-route-location-secret");
   vi.stubEnv("GEMINI_API_KEY", "");
   vi.stubEnv("OPENROUTER_API_KEY", "test-provider-key");
   mocks.getCurrentAuthContext.mockReset().mockResolvedValue(null);
@@ -93,6 +101,10 @@ beforeEach(() => {
     text: "Here is a safe response.",
     toolCalls: [],
   });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("POST /api/agents request security", () => {
